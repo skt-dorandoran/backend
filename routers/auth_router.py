@@ -2,6 +2,7 @@ import ipaddress
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from core import api_docs
 from core.auth import (
     TOKEN_TTL_SECONDS,
     create_access_token,
@@ -39,9 +40,27 @@ def _token_response(response: Response, device_id: str) -> TokenResponse:
     return TokenResponse(accessToken=create_access_token(device_id), expiresIn=TOKEN_TTL_SECONDS)
 
 
-@router.post("/register", response_model=TokenResponse)
+@router.post(
+    "/register",
+    response_model=TokenResponse,
+    operation_id="registerDevice",
+    summary="접속 코드로 토큰 발급",
+    response_description="토큰 발급 성공",
+    openapi_extra=api_docs.NO_AUTH,
+    responses={
+        400: api_docs.error(api_docs.BODY_UNREADABLE, "There was an error parsing the body"),
+        401: api_docs.error("접속 코드 불일치", "접속 코드가 올바르지 않습니다"),
+        413: api_docs.error(api_docs.TOO_LARGE, "요청 크기가 허용 범위를 넘었습니다"),
+        429: api_docs.rate_limited("IP마다 10분에 10회, 전체 10분에 100회"),
+    },
+)
 async def register(body: RegisterRequest, request: Request, response: Response):
-    """접속 코드를 확인하고 새 기기 ID가 담긴 토큰을 발급한다."""
+    """
+    접속 코드를 확인하고 토큰을 발급합니다.
+
+    호출할 때마다 새 기기로 등록됩니다. 음성 모델은 만든 기기만 쓸 수 있으므로 앱은 받은 토큰을 저장해 두고,
+    만료되기 전에 갱신 API를 써야 합니다.
+    """
     retry_after = register_ip_limiter.hit(_client_key(request)) or register_total_limiter.hit("all")
     if retry_after:
         raise HTTPException(
@@ -54,7 +73,19 @@ async def register(body: RegisterRequest, request: Request, response: Response):
     return _token_response(response, new_device_id())
 
 
-@router.post("/refresh", response_model=TokenResponse, dependencies=docs_auth)
+@router.post(
+    "/refresh",
+    response_model=TokenResponse,
+    dependencies=docs_auth,
+    operation_id="refreshToken",
+    summary="토큰 갱신",
+    response_description="새 토큰 발급 성공",
+    responses=api_docs.auth_errors(),
+)
 async def refresh(request: Request, response: Response):
-    """유효한 토큰을 같은 기기 ID의 새 토큰으로 바꾼다."""
+    """
+    유효한 토큰을 같은 기기의 새 토큰으로 바꿉니다. 본문은 없습니다.
+
+    유효 기간은 다시 90일이 됩니다. 이미 만료된 토큰은 갱신할 수 없으므로 접속 코드로 다시 등록해야 합니다.
+    """
     return _token_response(response, get_device_id(request) or new_device_id())
