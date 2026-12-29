@@ -274,18 +274,20 @@ class AIService:
                 if out_chars:
                     yield "".join(out_chars).encode("utf-8")
 
-        raw_text = "".join(chunks)
-        raw = json.loads(raw_text)
-        responses_raw = raw.get("responses", [])
-        responses = [
-            ResponseItem(
-                id=item["id"],
-                text=item["text"],
-                tone=item["tone"],
-                priority=item["priority"],
-            )
-            for item in responses_raw
-        ]
+        try:
+            raw = json.loads("".join(chunks))
+            responses = [
+                ResponseItem(
+                    id=item["id"],
+                    text=item["text"],
+                    tone=item["tone"],
+                    priority=item["priority"],
+                )
+                for item in raw.get("responses", [])
+            ]
+        except Exception as e:
+            # 원본 예외에는 모델이 만든 문장이 담기므로 로그에 남기지 않고 연결만 끊는다.
+            raise RuntimeError(f"invalid model output: {type(e).__name__}") from None
         normalized_array = json.dumps([item.model_dump() for item in responses], ensure_ascii=False)
         if not array_started:
             yield normalized_array.encode("utf-8")

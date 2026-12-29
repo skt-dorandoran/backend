@@ -5,7 +5,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
-from typing import Literal, Optional
+from typing import AsyncIterator, Literal, Optional
 
 from core.settings import settings
 from schemas.ai_schema import (
@@ -28,27 +28,42 @@ tts_service = ElevenTTSService(
 )
 
 
+def _internal_error(name: str, e: Exception) -> HTTPException:
+    """예외 메시지에는 통화 내용이나 키 정보가 섞일 수 있어 종류와 상태 코드만 기록한다."""
+    logger.error("%s failed: %s status=%s", name, type(e).__name__, getattr(e, "status_code", None))
+    return HTTPException(status_code=500, detail="AI 응답 생성 중 오류가 발생했습니다")
+
+
 @router.post("/generate-response-static", response_model=GenerateResponseResponse)
 async def generate_response_static(request: GenerateResponseRequest):
     try:
         return await ai_service.generate_response(request)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _internal_error("generate-response-static", e)
 
 
 @router.post("/generate-response", response_model=GenerateResponseResponse)
 async def generate_response(request: GenerateResponseRequest):
+    stream = ai_service.generate_response_stream(request)
     try:
-        return StreamingResponse(
-            ai_service.generate_response_stream(request),
-            media_type="application/json",
-            headers={
-                "Cache-Control": "no-cache",
-                "X-Accel-Buffering": "no",
-            },
-        )
+        # 첫 조각은 OpenAI 연결 직후 나온다. 여기서 받아 두어야 연결 실패를 500으로 응답할 수 있다.
+        first = await anext(stream)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _internal_error("generate-response", e)
+
+    async def body() -> AsyncIterator[bytes]:
+        yield first
+        async for chunk in stream:
+            yield chunk
+
+    return StreamingResponse(
+        body(),
+        media_type="application/json",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/correct-speech", response_model=CorrectSpeechResponse)
@@ -56,7 +71,7 @@ async def correct_speech(request: CorrectSpeechRequest):
     try:
         return await ai_service.correct_speech(request)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _internal_error("correct-speech", e)
 
 class SynthesizeRequest(BaseModel):
     callId: str
