@@ -61,13 +61,18 @@ class DeepgramStreamingClient:
         # language/model은 요청에서 받은 값이므로 반드시 인코딩한다. (callback 같은 파라미터 주입 방지)
         return f"wss://api.deepgram.com/v1/listen?{urlencode(params)}"
 
-    async def __aenter__(self):
+    async def connect(self) -> None:
+        if self._ws is not None:
+            return
         if not self.api_key or not self.api_key.strip():
             raise RuntimeError("DEEPGRAM_API_KEY is empty (not loaded from env/.env)")
         
         url = self._build_url()
         headers = {"Authorization": f"Token {self.api_key}"}
         self._ws = await websockets.connect(url, additional_headers=headers, ping_interval=None)
+
+    async def __aenter__(self):
+        await self.connect()
         return self
 
     async def __aexit__(self, exc_type, exc, tb):

@@ -1,6 +1,6 @@
 import asyncio
-from email.mime import text
 import json
+import logging
 import time
 import uuid
 from datetime import datetime
@@ -19,6 +19,8 @@ from core.settings import settings
 
 from pykospacing import Spacing
 
+logger = logging.getLogger(__name__)
+
 spacing = Spacing()
 crisis_service = CrisisService()
 
@@ -30,7 +32,7 @@ def apply_korean_spacing(text: str) -> str:
     try:
         return spacing(text)
     except Exception as e:
-        print(f"띄어쓰기 보정 실패: {e}")
+        logger.warning("띄어쓰기 보정 실패: %s", type(e).__name__)
         return text
 
 
@@ -72,6 +74,9 @@ def _extract_text_and_confidence(dg_msg: any):
     return transcript, confidence, is_final, speech_final, start, duration
 
 
+STT_ERROR_MESSAGE = "음성 인식 처리 중 오류가 발생했습니다"
+
+
 def _sse_pack(event_name: str, data: dict) -> str:
     # SSE 포맷: event: <name>\n data: <json>\n\n
     return f"event: {event_name}\n" + f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -101,6 +106,14 @@ async def transcribe_file_sse(
 
     # 파일 업로드는 보통 wav/mp3/webm 등 "컨테이너"라 raw PCM 옵션 없이 보냄(Deepgram이 디코딩)
     async def event_generator() -> AsyncIterator[str]:
+        try:
+            async for event in relay_events():
+                yield event
+        except Exception as e:
+            logger.error("transcribe failed: %s", type(e).__name__)
+            yield _sse_pack("error", StreamEvent(type="error", text=STT_ERROR_MESSAGE).model_dump())
+
+    async def relay_events() -> AsyncIterator[str]:
         nonlocal best_conf
 
         async with DeepgramStreamingClient(
@@ -132,7 +145,8 @@ async def transcribe_file_sse(
                                 pass
                         await recv_queue.put(msg)
                 except Exception as e:
-                    await recv_queue.put({"_error": str(e)})
+                    logger.error("Deepgram receive failed: %s", type(e).__name__)
+                    await recv_queue.put({"_error": STT_ERROR_MESSAGE})
 
             recv_task = asyncio.create_task(recv_loop())
 
@@ -152,10 +166,10 @@ async def transcribe_file_sse(
                     while not recv_queue.empty() and drained < 50:
                         dg_msg = await recv_queue.get()
                         if "_error" in dg_msg:
-                            yield _sse_pack("error", StreamEvent(type="error", text=dg_msg["_error"], raw=dg_msg).model_dump())
+                            yield _sse_pack("error", StreamEvent(type="error", text=dg_msg["_error"]).model_dump())
                             return
 
-                        transcript, conf, is_final, speech_final, start, duration = _extract_text_and_confidence(dg_msg)
+                        transcript, conf, is_final, *_ = _extract_text_and_confidence(dg_msg)
                         if transcript:
                             if conf is not None:
                                 best_conf = max(best_conf, float(conf))
@@ -180,10 +194,10 @@ async def transcribe_file_sse(
                         continue
 
                     if "_error" in dg_msg:
-                        yield _sse_pack("error", StreamEvent(type="error", text=dg_msg["_error"], raw=dg_msg).model_dump())
+                        yield _sse_pack("error", StreamEvent(type="error", text=dg_msg["_error"]).model_dump())
                         return
 
-                    transcript, conf, is_final, speech_final, start, duration = _extract_text_and_confidence(dg_msg)
+                    transcript, conf, is_final, *_ = _extract_text_and_confidence(dg_msg)
                     if transcript:
                         if conf is not None:
                             best_conf = max(best_conf, float(conf))
@@ -196,7 +210,7 @@ async def transcribe_file_sse(
                 # done summary
                 processing_ms = int((time.perf_counter() - start) * 1000)
                 final_text = " ".join(t.strip() for t in assembled_final if t.strip()).strip()
-                final_text = apply_korean_spacing(final_text)
+                final_text = await asyncio.to_thread(apply_korean_spacing, final_text)
 
                 done = TranscribeDoneResponse(
                     transcribedText=final_text,
@@ -315,14 +329,15 @@ async def stream_transcribe_ws(
             silence_threshold = float(silence_threshold)
 
     except Exception as e:
-        await client_ws.send_json({"type": "error", "text": f"Failed to start transcription: {e}"})
+        logger.warning("Failed to start transcription: %s", type(e).__name__)
+        await client_ws.send_json({"type": "error", "text": "Failed to start transcription"})
         await client_ws.close()
         return
 
     dg_language = language or settings.DEEPGRAM_LANGUAGE
     dg_model = model or settings.DEEPGRAM_MODEL
 
-    async with DeepgramStreamingClient(
+    dg_client = DeepgramStreamingClient(
         settings.DEEPGRAM_API_KEY,
         model=dg_model,
         language=dg_language,
@@ -332,7 +347,16 @@ async def stream_transcribe_ws(
         interim_results=True,
         endpointing_ms=settings.DEEPGRAM_ENDPOINTING_MS,
         vad_events=True,
-    ) as dg:
+    )
+    try:
+        await dg_client.connect()
+    except Exception as e:
+        # 정상 종료(1000)로 닫으면 앱이 재연결하지 못하므로 close를 보내지 않고 연결을 끝낸다.
+        logger.error("Deepgram connect failed: %s", type(e).__name__)
+        await client_ws.send_json({"type": "error", "text": STT_ERROR_MESSAGE})
+        return
+
+    async with dg_client as dg:
 
         stop_event = asyncio.Event()
 
@@ -365,7 +389,7 @@ async def stream_transcribe_ws(
                         })
                         silence_detected_sent = True
             except Exception as e:
-                print(f"[Silence Monitor 에러] {e}")
+                logger.warning("[Silence Monitor 에러] %s", type(e).__name__)
 
         async def client_to_dg():
             try:
@@ -375,7 +399,6 @@ async def stream_transcribe_ws(
                         break
 
                     if "bytes" in msg and msg["bytes"]:
-                        print(f"DEBUG: Received {len(msg['bytes'])} bytes from client")
                         await dg.send_audio(msg["bytes"])
                     elif "text" in msg:
                         # 컨트롤 메시지(예: {"type":"finalize"} )
@@ -383,12 +406,14 @@ async def stream_transcribe_ws(
                             obj = json.loads(msg["text"])
                         except Exception:
                             obj = {}
+                        if not isinstance(obj, dict):
+                            obj = {}
                         if obj.get("type") == "finalize":
                             await dg.send_finalize()
                         elif obj.get("type") == "keepalive":
                             await dg.send_keepalive()
             except Exception as e:
-                print(f"[Client -> DG 에러] {e}")
+                logger.warning("[Client -> DG 에러] %s", type(e).__name__)
             finally:
                 stop_event.set()
 
@@ -415,7 +440,7 @@ async def stream_transcribe_ws(
                     proc_ms = int((time.perf_counter() - session_start) * 1000)
 
                     if is_final:
-                        corrected_text = apply_korean_spacing(text)
+                        corrected_text = await asyncio.to_thread(apply_korean_spacing, text)
                         await client_ws.send_json({
                             "type": "final",
                             "text": corrected_text,
@@ -449,7 +474,7 @@ async def stream_transcribe_ws(
                             "processingTime": proc_ms,
                         })
             except Exception as e:
-                print(f"[DG -> Client 에러] {e}")
+                logger.warning("[DG -> Client 에러] %s", type(e).__name__)
             finally:
                 stop_event.set()
 
@@ -457,17 +482,20 @@ async def stream_transcribe_ws(
         keepalive_task = asyncio.create_task(_keepalive_loop(dg, interval_sec=5))
         silence_task = asyncio.create_task(silence_monitor()) if silence_threshold else None
 
+        tasks = [
+            asyncio.create_task(client_to_dg()),
+            asyncio.create_task(dg_to_client())
+        ]
         try:
-            tasks = [
-                asyncio.create_task(client_to_dg()),
-                asyncio.create_task(dg_to_client())
-            ]
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
             stop_event.set()
-            keepalive_task.cancel()
+            tasks.append(keepalive_task)
             if silence_task:
-                silence_task.cancel()
+                tasks.append(silence_task)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 # =============================
