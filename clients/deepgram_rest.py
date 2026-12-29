@@ -45,9 +45,8 @@ async def transcribe_prerecorded(
         )
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
-    # 오류면 본문까지 같이 던져서 디버깅 쉽게
     if resp.status_code >= 400:
-        raise RuntimeError(f"Deepgram REST error {resp.status_code}: {resp.text}")
+        raise RuntimeError(f"Deepgram REST error {resp.status_code}")
 
     data = resp.json()
     data["_processing_ms"] = elapsed_ms

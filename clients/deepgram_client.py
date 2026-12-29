@@ -2,6 +2,7 @@ import json
 import time
 import asyncio
 from typing import AsyncIterator, Optional, Dict, Any
+from urllib.parse import urlencode
 
 import websockets
 
@@ -57,8 +58,8 @@ class DeepgramStreamingClient:
         if self.sample_rate:
             params["sample_rate"] = str(self.sample_rate)
 
-        qs = "&".join(f"{k}={v}" for k, v in params.items())
-        return f"wss://api.deepgram.com/v1/listen?{qs}"
+        # language/model은 요청에서 받은 값이므로 반드시 인코딩한다. (callback 같은 파라미터 주입 방지)
+        return f"wss://api.deepgram.com/v1/listen?{urlencode(params)}"
 
     async def __aenter__(self):
         if not self.api_key or not self.api_key.strip():
@@ -67,9 +68,6 @@ class DeepgramStreamingClient:
         url = self._build_url()
         headers = {"Authorization": f"Token {self.api_key}"}
         self._ws = await websockets.connect(url, additional_headers=headers, ping_interval=None)
-
-        print("[Deepgram] URL:", url)
-        print("[Deepgram] Has key:", bool(self.api_key and self.api_key.strip()))
         return self
 
     async def __aexit__(self, exc_type, exc, tb):
