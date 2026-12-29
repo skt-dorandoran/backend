@@ -1,17 +1,20 @@
-from fastapi import APIRouter, File, Form, Path, Body, UploadFile, HTTPException
+import logging
 
-from schemas.voice_schema import UploadVoiceSampleResponse, VoiceDeleteRequest, VoiceDeleteResponse
+from fastapi import APIRouter, File, Form, Path, UploadFile, HTTPException
+
+from schemas.voice_schema import UploadVoiceSampleResponse, VoiceDeleteResponse
 from services.voice_service import VoiceService
 
 from core.settings import settings
 from services.clone_service import ElevenLabsService
-from typing import List
+from starlette.concurrency import run_in_threadpool
 
 router = APIRouter(prefix="/api/v1/voice", tags=["voice"])
 voice_service = VoiceService()
+logger = logging.getLogger(__name__)
 
-
-_service = ElevenLabsService(api_key=settings.ELEVENLABS_API_KEY)
+# 클론 요청 하나에 받을 파일 수 상한
+MAX_CLONE_FILES = 25
 
 
 # @router.post("/upload-samples", response_model=UploadVoiceSampleResponse)
@@ -36,19 +39,27 @@ _service = ElevenLabsService(api_key=settings.ELEVENLABS_API_KEY)
 #         raise HTTPException(status_code=400, detail=str(e))
 
 
-_service = ElevenLabsService(api_key=settings.ELEVENLABS_API_KEY)
+_service = ElevenLabsService(
+    api_key=settings.ELEVENLABS_API_KEY,
+    base_url=settings.ELEVENLABS_BASE_URL,
+)
 
 
 @router.post("/clone")
 async def create_voice_clone(
     modelName: str = Form(..., description="생성할 보이스 이름"),
-    modelFile: List[UploadFile] = File(..., description="m4a/wav/mp3 등 음성 샘플 파일들 (여러 개 가능)"),
+    modelFile: list[UploadFile] = File(..., description="m4a/wav/mp3 등 음성 샘플 파일들 (여러 개 가능)"),
 ):
     if not modelFile:
         raise HTTPException(status_code=400, detail="modelFile is required")
 
+    if len(modelFile) > MAX_CLONE_FILES:
+        raise HTTPException(status_code=400, detail=f"modelFile은 {MAX_CLONE_FILES}개까지 보낼 수 있습니다")
+    if not all(voice_service.is_audio_file(f) for f in modelFile):
+        raise HTTPException(status_code=400, detail="modelFile은 음성 파일이어야 합니다")
+
     # 파일 바이트 읽기
-    file_bytes_list: List[bytes] = []
+    file_bytes_list: list[bytes] = []
     for f in modelFile:
         data = await f.read()
         if not data:
@@ -56,14 +67,16 @@ async def create_voice_clone(
         file_bytes_list.append(data)
 
     try:
-        voice_id = _service.create_voice_clone(name=modelName, file_bytes_list=file_bytes_list)
+        # SDK가 동기 방식이라 이벤트 루프(실시간 STT 등)를 막지 않도록 스레드에서 실행한다.
+        voice_id = await run_in_threadpool(
+            _service.create_voice_clone, name=modelName, file_bytes_list=file_bytes_list
+        )
         return {
             "voiceId": voice_id,
             "modelName": modelName,
             "fileCount": len(modelFile),
         }
     except RuntimeError as e:
-        # 구독/권한 문제(예: can_not_use_instant_voice_cloning)도 여기로 들어옴
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -88,7 +101,5 @@ async def delete_voice(
         raise
     
     except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Unexpected error: {str(e)}"
-        )
+        logger.error("delete_voice failed: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="음성 모델 삭제 중 오류가 발생했습니다")

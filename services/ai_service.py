@@ -1,8 +1,9 @@
 import json
 import time
 from datetime import datetime
+from functools import cached_property
 from zoneinfo import ZoneInfo
-from typing import AsyncIterator, List
+from collections.abc import AsyncIterator
 
 from openai import AsyncOpenAI
 
@@ -117,7 +118,7 @@ def _utc_now_iso_z() -> str:
     return datetime.now(ZoneInfo("Asia/Seoul")).replace(microsecond=0).isoformat()
 
 
-def _build_conversation_context(history: List[ConversationMessage]) -> str:
+def _build_conversation_context(history: list[ConversationMessage]) -> str:
     if not history:
         return "(대화 시작)"
 
@@ -127,8 +128,10 @@ def _build_conversation_context(history: List[ConversationMessage]) -> str:
 
 
 class AIService:
-    def __init__(self):
-        self._client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+    @cached_property
+    def _client(self) -> AsyncOpenAI:
+        # 키가 비어 있으면 생성자에서 예외가 나므로, 서버 기동을 막지 않도록 처음 쓸 때 만든다.
+        return AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
 
     async def generate_response(self, request: GenerateResponseRequest) -> GenerateResponseResponse:
         start_time = time.time()
@@ -148,7 +151,7 @@ class AIService:
             ],
             response_format={"type": "json_object"},
             temperature=0.8,
-            max_tokens=500,
+            max_completion_tokens=500,
         )
 
         raw = json.loads(completion.choices[0].message.content)
@@ -190,7 +193,7 @@ class AIService:
             ],
             response_format={"type": "json_object"},
             temperature=0.8,
-            max_tokens=500,
+            max_completion_tokens=500,
             stream=True,
         )
 
@@ -271,18 +274,20 @@ class AIService:
                 if out_chars:
                     yield "".join(out_chars).encode("utf-8")
 
-        raw_text = "".join(chunks)
-        raw = json.loads(raw_text)
-        responses_raw = raw.get("responses", [])
-        responses = [
-            ResponseItem(
-                id=item["id"],
-                text=item["text"],
-                tone=item["tone"],
-                priority=item["priority"],
-            )
-            for item in responses_raw
-        ]
+        try:
+            raw = json.loads("".join(chunks))
+            responses = [
+                ResponseItem(
+                    id=item["id"],
+                    text=item["text"],
+                    tone=item["tone"],
+                    priority=item["priority"],
+                )
+                for item in raw.get("responses", [])
+            ]
+        except Exception as e:
+            # 원본 예외에는 모델이 만든 문장이 담기므로 로그에 남기지 않고 연결만 끊는다.
+            raise RuntimeError(f"invalid model output: {type(e).__name__}") from None
         normalized_array = json.dumps([item.model_dump() for item in responses], ensure_ascii=False)
         if not array_started:
             yield normalized_array.encode("utf-8")
@@ -316,7 +321,7 @@ class AIService:
             ],
             response_format={"type": "json_object"},
             temperature=0.3,
-            max_tokens=300,
+            max_completion_tokens=300,
         )
 
         raw = json.loads(completion.choices[0].message.content)

@@ -1,7 +1,7 @@
 import json
-import time
-import asyncio
-from typing import AsyncIterator, Optional, Dict, Any
+from typing import Any
+from collections.abc import AsyncIterator
+from urllib.parse import urlencode
 
 import websockets
 
@@ -16,8 +16,8 @@ class DeepgramStreamingClient:
         *,
         model: str = "nova-3",
         language: str = "ko",
-        encoding: Optional[str] = None,        # raw PCM이면 "linear16"
-        sample_rate: Optional[int] = None,     # raw PCM이면 16000
+        encoding: str | None = None,        # raw PCM이면 "linear16"
+        sample_rate: int | None = None,     # raw PCM이면 16000
         channels: int = 1,
         interim_results: bool = True,
         endpointing_ms: int = 300,
@@ -57,10 +57,12 @@ class DeepgramStreamingClient:
         if self.sample_rate:
             params["sample_rate"] = str(self.sample_rate)
 
-        qs = "&".join(f"{k}={v}" for k, v in params.items())
-        return f"wss://api.deepgram.com/v1/listen?{qs}"
+        # language/model은 요청에서 받은 값이므로 반드시 인코딩한다. (callback 같은 파라미터 주입 방지)
+        return f"wss://api.deepgram.com/v1/listen?{urlencode(params)}"
 
-    async def __aenter__(self):
+    async def connect(self) -> None:
+        if self._ws is not None:
+            return
         if not self.api_key or not self.api_key.strip():
             raise RuntimeError("DEEPGRAM_API_KEY is empty (not loaded from env/.env)")
         
@@ -68,8 +70,8 @@ class DeepgramStreamingClient:
         headers = {"Authorization": f"Token {self.api_key}"}
         self._ws = await websockets.connect(url, additional_headers=headers, ping_interval=None)
 
-        print("[Deepgram] URL:", url)
-        print("[Deepgram] Has key:", bool(self.api_key and self.api_key.strip()))
+    async def __aenter__(self):
+        await self.connect()
         return self
 
     async def __aexit__(self, exc_type, exc, tb):
@@ -93,7 +95,7 @@ class DeepgramStreamingClient:
         # Deepgram Finalize 메시지 (남아있는 버퍼 강제 마감)
         await self._ws.send(json.dumps({"type": "Finalize"}))
 
-    async def recv_events(self) -> AsyncIterator[Dict[str, Any]]:
+    async def recv_events(self) -> AsyncIterator[dict[str, Any]]:
         """
         Deepgram에서 오는 메시지(JSON 문자열)를 dict로 파싱하여 yield
         """

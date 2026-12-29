@@ -6,10 +6,8 @@ import sys
 import time
 import wave
 from dataclasses import dataclass
-from typing import Optional, List, Tuple
 
 from dotenv import load_dotenv
-import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -23,13 +21,13 @@ import websockets
 @dataclass
 class Metrics:
     start_ts: float
-    first_msg_ts: Optional[float] = None
-    first_interim_ts: Optional[float] = None
-    first_final_ts: Optional[float] = None
-    last_final_ts: Optional[float] = None
+    first_msg_ts: float | None = None
+    first_interim_ts: float | None = None
+    first_final_ts: float | None = None
+    last_final_ts: float | None = None
     interim_count: int = 0
     final_count: int = 0
-    final_texts: List[str] = None
+    final_texts: list[str] = None
 
     def __post_init__(self):
         if self.final_texts is None:
@@ -64,7 +62,7 @@ def build_url(
     return f"wss://api.deepgram.com/v1/listen?{qs}"
 
 
-def extract_transcript(dg_msg) -> Tuple[str, Optional[float], Optional[bool]]:
+def extract_transcript(dg_msg) -> tuple[str, float | None, bool | None]:
     """
     Deepgram streaming 메시지에서 transcript/confidence/is_final을 방어적으로 추출.
     - dg_msg: dict만 처리

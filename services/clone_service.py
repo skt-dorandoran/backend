@@ -1,16 +1,18 @@
-from __future__ import annotations
-
+import logging
 from io import BytesIO
-from typing import List, Dict, Any
+from typing import Any
 
 from elevenlabs.client import ElevenLabs
 
 
-class ElevenLabsService:
-    def __init__(self, api_key: str):
-        self.client = ElevenLabs(api_key=api_key)
+logger = logging.getLogger(__name__)
 
-    def create_voice_clone(self, name: str, file_bytes_list: List[bytes]) -> str:
+
+class ElevenLabsService:
+    def __init__(self, api_key: str, base_url: str = "https://api.elevenlabs.io"):
+        self.client = ElevenLabs(api_key=api_key, base_url=base_url)
+
+    def create_voice_clone(self, name: str, file_bytes_list: list[bytes]) -> str:
         files = [BytesIO(b) for b in file_bytes_list]
         try:
             voice = self.client.voices.ivc.create(
@@ -18,11 +20,13 @@ class ElevenLabsService:
                 files=files,
             )
         except Exception as e:
-            raise RuntimeError(f"ElevenLabs ivc.create failed: {e}") from e
+            # 구독/권한 문제(예: can_not_use_instant_voice_cloning)도 여기로 들어옴
+            logger.error("ElevenLabs ivc.create failed: %s status=%s", type(e).__name__, getattr(e, "status_code", None))
+            raise RuntimeError("음성 클론 모델 생성에 실패했습니다") from e
 
         return voice.voice_id
 
-    def auth_check(self) -> Dict[str, Any]:
+    def auth_check(self) -> dict[str, Any]:
         """
         ElevenLabs API Key 인증이 유효한지 간단히 확인:
         - voices 목록을 조회해보고 성공/실패를 반환
@@ -46,5 +50,5 @@ class ElevenLabsService:
         except Exception as e:
             return {
                 "ok": False,
-                "error": str(e),
+                "error": type(e).__name__,
             }

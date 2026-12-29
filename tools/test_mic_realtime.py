@@ -2,11 +2,9 @@ import asyncio
 import sys
 import pyaudio
 import os
-from pathlib import Path
 from dotenv import load_dotenv
 
 from clients.deepgram_client import DeepgramStreamingClient
-from core.settings import settings
 
 # .env 로드
 load_dotenv()

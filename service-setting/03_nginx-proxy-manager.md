@@ -8,6 +8,7 @@ Docker Compose 기반 Nginx Proxy Manager를 이용한 리버스 프록시 및 H
 - mariadb를 이용하여 npm이 사용할 데이터베이스 구성
 - mariadb가 실행된 후, npm이 실행될 수 있도록 `depends_on` 설정
   - 파일 생성 후 `docker-compose-static.yml` 이름으로 해당 내용 저장
+  - DB 비밀번호는 같은 폴더의 `.env`에 `NPM_DB_PASSWORD`, `NPM_DB_ROOT_PASSWORD`로 지정 (DB를 처음 만들 때만 적용됨)
   ```
   services:
     npm:
@@ -22,7 +23,7 @@ Docker Compose 기반 Nginx Proxy Manager를 이용한 리버스 프록시 및 H
         DB_MYSQL_HOST: "npmdb"
         DB_MYSQL_PORT: 3306
         DB_MYSQL_USER: "npmuser"
-        DB_MYSQL_PASSWORD: "dorandoran"
+        DB_MYSQL_PASSWORD: "${NPM_DB_PASSWORD}"
         DB_MYSQL_NAME: "npm"
       volumes:
         - ./npm/data:/data
@@ -35,10 +36,10 @@ Docker Compose 기반 Nginx Proxy Manager를 이용한 리버스 프록시 및 H
       image: mariadb
       container_name: npmdb
       environment:
-        MYSQL_ROOT_PASSWORD: 'dorandoran'
+        MYSQL_ROOT_PASSWORD: '${NPM_DB_ROOT_PASSWORD}'
         MYSQL_DATABASE: 'npm'
         MYSQL_USER: 'npmuser'
-        MYSQL_PASSWORD: 'dorandoran'
+        MYSQL_PASSWORD: '${NPM_DB_PASSWORD}'
         TZ: Asia/Seoul
       volumes:
         - ./npmdb/data/mysql:/var/lib/mysql

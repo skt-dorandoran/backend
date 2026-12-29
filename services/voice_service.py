@@ -1,14 +1,18 @@
+import logging
 import uuid
 import httpx
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any
 
 from fastapi import HTTPException, UploadFile
 
 from core.settings import settings
 from schemas.voice_schema import UploadVoiceSampleResponse
+from services.tts_service import is_valid_voice_id
+
+logger = logging.getLogger(__name__)
 
 
 def _utc_now_iso_z() -> str:
@@ -17,19 +21,7 @@ def _utc_now_iso_z() -> str:
 
 class VoiceService:
     def __init__(self) -> None:
-        base_url = settings.ELEVENLABS_BASE_URL.strip()
-        
-        # 빈 문자열이면 기본값 사용
-        if not base_url:
-            base_url = "https://api.elevenlabs.io"
-            # print("⚠️  ELEVENLABS_BASE_URL이 비어있어 기본값 사용")
-        
-        # 프로토콜 확인
-        if not base_url.startswith(('http://', 'https://')):
-            base_url = f"https://{base_url}"
-            # print(f"⚠️  프로토콜이 없어서 추가: {base_url}")
-        
-        self.base_url = base_url.rstrip("/")
+        self.base_url = settings.ELEVENLABS_BASE_URL
         self.api_key = settings.ELEVENLABS_API_KEY
         
         # 초기화 확인 (디버깅용, 나중에 제거 가능)
@@ -37,7 +29,7 @@ class VoiceService:
         # print(f"   - Base URL: {self.base_url}")
         # print(f"   - API Key exists: {bool(self.api_key)}")
         
-    _in_memory_meta: Dict[str, Dict[str, Any]] = {}
+    _in_memory_meta: dict[str, dict[str, Any]] = {}
 
     # m4a 추가
     allowed_formats = {"wav", "mp3", "m4a"}
@@ -53,7 +45,7 @@ class VoiceService:
         "audio/aac": "m4a",  # 환경에 따라 m4a를 이렇게 보내는 경우도 있음
     }
 
-    def _normalize_format(self, s: Optional[str]) -> str:
+    def _normalize_format(self, s: str | None) -> str:
         # Swagger 기본 placeholder "string" 같은 값 방어 + 따옴표 제거
         if not s:
             return ""
@@ -80,6 +72,11 @@ class VoiceService:
             return inferred
 
         return ""
+
+    def is_audio_file(self, file: UploadFile) -> bool:
+        """content-type 또는 확장자로 음성 파일인지 확인"""
+        content_type = (file.content_type or "").lower()
+        return content_type.startswith("audio/") or bool(self._infer_format(file))
 
     async def upload_sample(
         self,
@@ -144,6 +141,9 @@ class VoiceService:
         )
     
     async def delete_voice(self, voice_id: str) -> dict:
+        if not is_valid_voice_id(voice_id):
+            raise HTTPException(status_code=400, detail="voiceId 형식이 올바르지 않습니다")
+
         url = f"{self.base_url}/v1/voices/{voice_id}"
 
         headers = {
@@ -162,12 +162,7 @@ class VoiceService:
                 # 혹시 JSON 파싱 실패해도 내부 응답 규격을 맞춰줌
                 return {"status": "ok"}
 
-        # ElevenLabs 에러 바디를 그대로 전달(가능한 경우)
-        detail = None
-        try:
-            detail = resp.json()
-        except Exception:
-            detail = resp.text
+        logger.error("ElevenLabs delete_voice failed: status=%s", resp.status_code)
 
         # 내부 표준화: upstream 에러를 502로 래핑
         raise HTTPException(
@@ -175,6 +170,5 @@ class VoiceService:
             detail={
                 "message": "ElevenLabs delete_voice failed",
                 "status_code": resp.status_code,
-                "upstream": detail,
             },
         )

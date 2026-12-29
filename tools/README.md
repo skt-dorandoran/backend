@@ -3,16 +3,10 @@
 ## 유의사항
 - 모든 명령어 기반 실행은 최상위 폴더에서 수행합니다.
 - 로컬 환경변수(.env)는 최상위 폴더에 위치하면 됩니다.
-- 환경변수로는 다음과 같은 내용이 포함되어야 합니다.
+- 환경변수 항목은 [README](../README.md#환경변수)를 참고합니다.
+- 마이크, 스피커를 쓰는 스크립트에는 추가 라이브러리가 필요합니다. PyAudio를 빌드하려면 PortAudio를 먼저 설치합니다. (macOS: `brew install portaudio`, Ubuntu: `sudo apt install portaudio19-dev`)
     ```
-    DEEPGRAM_API_KEY=your_deepgram_api_key
-    DEEPGRAM_MODEL=nova-3
-    DEEPGRAM_LANGUAGE=ko
-    DEEPGRAM_ENDPOINTING_MS=300
-    OPENAI_API_KEY=your_open_ai_key
-    ELEVENLABS_API_KEY=your_elevenlabs_ai_key
-    ELEVENLABS_TTS_MODEL_ID=eleven_multilingual_v2
-    ELEVENLABS_BASE_URL=https://api.elevenlabs.io
+    pip install -r requirements-tools.txt
     ```
 
 ## STT 테스트
