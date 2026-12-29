@@ -89,6 +89,7 @@ class CrisisService:
     def _get_or_create_call_state(self, call_id: str) -> Dict[str, Any]:
         """callId에 대한 상태를 가져오거나 새로 생성"""
         if call_id not in self._call_states:
+            self._drop_expired_states()
             self._call_states[call_id] = {
                 "failure_count": 0,
                 "last_keyword": None,
@@ -97,6 +98,17 @@ class CrisisService:
                 "matched_keywords_history": [],
             }
         return self._call_states[call_id]
+
+    def _drop_expired_states(self) -> None:
+        """리셋 시간이 지난 통화는 상태를 지워도 결과가 같으므로 메모리에서 제거"""
+        now = datetime.now(ZoneInfo("Asia/Seoul"))
+        expired = [
+            call_id
+            for call_id, state in self._call_states.items()
+            if (now - state["last_activity_time"]).total_seconds() >= self.RESET_TIMEOUT_SECONDS
+        ]
+        for call_id in expired:
+            del self._call_states[call_id]
 
     def _check_and_reset_timeout(self, call_state: Dict[str, Any], current_time: datetime) -> None:
         """2분간 키워드 미감지 시 카운터 리셋"""
