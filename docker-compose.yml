@@ -6,7 +6,10 @@ services:
     image: drdr-backend
     container_name: drdr-backend
     ports:
-      - "8000:8000"
+      - "${HOST_PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
 
 networks:
   default:
