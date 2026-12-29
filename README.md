@@ -165,8 +165,8 @@ uvicorn main:app --reload
 | 이름 | 담당 |
 | --- | --- |
 | 한재용 ([rigizer](https://github.com/rigizer)) | 저장소 생성, PR 병합, 1:1 통화용 WebRTC 시그널링과 TURN 서버(`feature/virtual-phonecall` 브랜치) |
-| Suyong Yun ([Richardyun01](https://github.com/Richardyun01)) | 서버 초기 구성과 배포 자동화, 실시간 음성 인식, 음성 클론과 합성, 답변 추천 스트리밍 |
-| YOOhyerin | 답변 추천, 발화 교정, 침묵 감지, 이해 실패 감지 |
+| 윤수용 ([Richardyun01](https://github.com/Richardyun01)) | 서버 초기 구성과 배포 자동화, 실시간 음성 인식, 음성 클론과 합성, 답변 추천 스트리밍 |
+| 윤혜린 ([YOOhyerin](https://github.com/YOOhyerin)) | 답변 추천, 발화 교정, 침묵 감지, 이해 실패 감지 |
 
 ## 라이선스
 
