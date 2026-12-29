@@ -1,12 +1,9 @@
 # services/tts_service.py
 
-from __future__ import annotations
-
 import logging
 import time
 import wave
 from io import BytesIO
-from typing import Tuple
 import re
 
 import httpx
@@ -92,7 +89,7 @@ class ElevenTTSService:
         return buf.getvalue()
 
     @staticmethod
-    def wav_duration_ms(wav_bytes: bytes) -> Tuple[int, int]:
+    def wav_duration_ms(wav_bytes: bytes) -> tuple[int, int]:
         buf = BytesIO(wav_bytes)
         with wave.open(buf, "rb") as wf:
             frames = wf.getnframes()
@@ -100,7 +97,7 @@ class ElevenTTSService:
         duration_ms = int(frames * 1000 / sr) if sr else 0
         return duration_ms, sr
 
-    async def synthesize_wav_with_metrics(self, voice_id: str, text: str) -> Tuple[bytes, dict]:
+    async def synthesize_wav_with_metrics(self, voice_id: str, text: str) -> tuple[bytes, dict]:
         t0 = time.perf_counter()
         t_model0 = time.perf_counter()
         

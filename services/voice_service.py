@@ -4,7 +4,7 @@ import httpx
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any
 
 from fastapi import HTTPException, UploadFile
 
@@ -29,7 +29,7 @@ class VoiceService:
         # print(f"   - Base URL: {self.base_url}")
         # print(f"   - API Key exists: {bool(self.api_key)}")
         
-    _in_memory_meta: Dict[str, Dict[str, Any]] = {}
+    _in_memory_meta: dict[str, dict[str, Any]] = {}
 
     # m4a 추가
     allowed_formats = {"wav", "mp3", "m4a"}
@@ -45,7 +45,7 @@ class VoiceService:
         "audio/aac": "m4a",  # 환경에 따라 m4a를 이렇게 보내는 경우도 있음
     }
 
-    def _normalize_format(self, s: Optional[str]) -> str:
+    def _normalize_format(self, s: str | None) -> str:
         # Swagger 기본 placeholder "string" 같은 값 방어 + 따옴표 제거
         if not s:
             return ""

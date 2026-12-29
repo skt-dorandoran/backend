@@ -5,7 +5,8 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
-from typing import AsyncIterator, Literal, Optional
+from typing import Literal
+from collections.abc import AsyncIterator
 
 from core.settings import settings
 from schemas.ai_schema import (

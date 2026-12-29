@@ -1,6 +1,6 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Any
 
 from schemas.crisis_schema import (
     ComprehensionCheckRequest,
@@ -79,14 +79,14 @@ def _parse_iso_timestamp(timestamp_str: str) -> datetime:
 
 class CrisisService:
     # callId별 상태 저장 (인메모리)
-    _call_states: Dict[str, Dict[str, Any]] = {}
+    _call_states: dict[str, dict[str, Any]] = {}
 
     # 설정값
     FAILURE_THRESHOLD = 2  # 임계값
     DUPLICATE_WINDOW_SECONDS = 10  # 중복 검사 시간 (초)
     RESET_TIMEOUT_SECONDS = 120  # 2분간 미감지 시 리셋
 
-    def _get_or_create_call_state(self, call_id: str) -> Dict[str, Any]:
+    def _get_or_create_call_state(self, call_id: str) -> dict[str, Any]:
         """callId에 대한 상태를 가져오거나 새로 생성"""
         if call_id not in self._call_states:
             self._drop_expired_states()
@@ -110,7 +110,7 @@ class CrisisService:
         for call_id in expired:
             del self._call_states[call_id]
 
-    def _check_and_reset_timeout(self, call_state: Dict[str, Any], current_time: datetime) -> None:
+    def _check_and_reset_timeout(self, call_state: dict[str, Any], current_time: datetime) -> None:
         """2분간 키워드 미감지 시 카운터 리셋"""
         last_activity = call_state.get("last_activity_time")
         if last_activity:
@@ -122,7 +122,7 @@ class CrisisService:
                 call_state["last_keyword_time"] = None
                 call_state["matched_keywords_history"] = []
 
-    def _find_matched_keywords(self, text: str) -> List[str]:
+    def _find_matched_keywords(self, text: str) -> list[str]:
         """텍스트에서 매칭되는 키워드 찾기"""
         matched = []
         text_lower = text.lower().strip()
@@ -136,7 +136,7 @@ class CrisisService:
     def _is_duplicate_keyword(
         self,
         keyword: str,
-        call_state: Dict[str, Any],
+        call_state: dict[str, Any],
         current_time: datetime
     ) -> bool:
         """동일 키워드가 10초 이내에 재발화되었는지 확인"""

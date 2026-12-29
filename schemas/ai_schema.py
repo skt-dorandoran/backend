@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Optional, Literal
+from typing import Literal
 
 
 class ConversationMessage(BaseModel):
@@ -10,8 +10,8 @@ class ConversationMessage(BaseModel):
 class GenerateResponseRequest(BaseModel):
     callId: str
     userSpeech: str = Field(..., description="상대방의 발화")
-    conversationHistory: List[ConversationMessage] = Field(default_factory=list)
-    phoneNumber: Optional[str] = None
+    conversationHistory: list[ConversationMessage] = Field(default_factory=list)
+    phoneNumber: str | None = None
 
 
 class ResponseItem(BaseModel):
@@ -23,7 +23,7 @@ class ResponseItem(BaseModel):
 
 class GenerateResponseResponse(BaseModel):
     callId: str
-    responses: List[ResponseItem]
+    responses: list[ResponseItem]
     generatedAt: str  # ISO 8601 (UTC, Z)
     processingTime: float = Field(description="처리 시간 (초)")
 
@@ -31,8 +31,8 @@ class GenerateResponseResponse(BaseModel):
 class CorrectSpeechRequest(BaseModel):
     callId: str = Field(..., min_length=1, description="통화 고유 ID")
     rawText: str = Field(..., min_length=1, description="WhisperX STT 결과 (깨진 발음)")
-    conversationHistory: List[ConversationMessage] = Field(default_factory=list, description="최근 3~5턴 대화 맥락")
-    phoneNumber: Optional[str] = None
+    conversationHistory: list[ConversationMessage] = Field(default_factory=list, description="최근 3~5턴 대화 맥락")
+    phoneNumber: str | None = None
 
 
 class CorrectSpeechResponse(BaseModel):

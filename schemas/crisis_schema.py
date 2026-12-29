@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Optional, Literal
+from typing import Literal
 
 
 class ComprehensionCheckRequest(BaseModel):
@@ -13,11 +13,11 @@ class ComprehensionCheckResponse(BaseModel):
     status: Literal["ok", "monitoring", "alert", "error"]
     callId: str
     keywordMatched: bool
-    matchedKeywords: Optional[List[str]] = None
-    duplicateDetected: Optional[bool] = None
+    matchedKeywords: list[str] | None = None
+    duplicateDetected: bool | None = None
     failureCount: int
     threshold: int
-    enableAiCorrection: Optional[bool] = None
+    enableAiCorrection: bool | None = None
     timestamp: str  # ISO 8601 (UTC, Z)
 
 

@@ -1,8 +1,6 @@
-from __future__ import annotations
-
 import logging
 from io import BytesIO
-from typing import List, Dict, Any
+from typing import Any
 
 from elevenlabs.client import ElevenLabs
 
@@ -14,7 +12,7 @@ class ElevenLabsService:
     def __init__(self, api_key: str, base_url: str = "https://api.elevenlabs.io"):
         self.client = ElevenLabs(api_key=api_key, base_url=base_url)
 
-    def create_voice_clone(self, name: str, file_bytes_list: List[bytes]) -> str:
+    def create_voice_clone(self, name: str, file_bytes_list: list[bytes]) -> str:
         files = [BytesIO(b) for b in file_bytes_list]
         try:
             voice = self.client.voices.ivc.create(
@@ -28,7 +26,7 @@ class ElevenLabsService:
 
         return voice.voice_id
 
-    def auth_check(self) -> Dict[str, Any]:
+    def auth_check(self) -> dict[str, Any]:
         """
         ElevenLabs API Key 인증이 유효한지 간단히 확인:
         - voices 목록을 조회해보고 성공/실패를 반환

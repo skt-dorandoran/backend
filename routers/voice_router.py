@@ -1,14 +1,13 @@
 import logging
 
-from fastapi import APIRouter, File, Form, Path, Body, UploadFile, HTTPException
+from fastapi import APIRouter, File, Form, Path, UploadFile, HTTPException
 
-from schemas.voice_schema import UploadVoiceSampleResponse, VoiceDeleteRequest, VoiceDeleteResponse
+from schemas.voice_schema import UploadVoiceSampleResponse, VoiceDeleteResponse
 from services.voice_service import VoiceService
 
 from core.settings import settings
 from services.clone_service import ElevenLabsService
 from starlette.concurrency import run_in_threadpool
-from typing import List
 
 router = APIRouter(prefix="/api/v1/voice", tags=["voice"])
 voice_service = VoiceService()
@@ -49,7 +48,7 @@ _service = ElevenLabsService(
 @router.post("/clone")
 async def create_voice_clone(
     modelName: str = Form(..., description="생성할 보이스 이름"),
-    modelFile: List[UploadFile] = File(..., description="m4a/wav/mp3 등 음성 샘플 파일들 (여러 개 가능)"),
+    modelFile: list[UploadFile] = File(..., description="m4a/wav/mp3 등 음성 샘플 파일들 (여러 개 가능)"),
 ):
     if not modelFile:
         raise HTTPException(status_code=400, detail="modelFile is required")
@@ -60,7 +59,7 @@ async def create_voice_clone(
         raise HTTPException(status_code=400, detail="modelFile은 음성 파일이어야 합니다")
 
     # 파일 바이트 읽기
-    file_bytes_list: List[bytes] = []
+    file_bytes_list: list[bytes] = []
     for f in modelFile:
         data = await f.read()
         if not data:

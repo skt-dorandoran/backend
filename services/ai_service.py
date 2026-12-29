@@ -3,7 +3,7 @@ import time
 from datetime import datetime
 from functools import cached_property
 from zoneinfo import ZoneInfo
-from typing import AsyncIterator, List
+from collections.abc import AsyncIterator
 
 from openai import AsyncOpenAI
 
@@ -118,7 +118,7 @@ def _utc_now_iso_z() -> str:
     return datetime.now(ZoneInfo("Asia/Seoul")).replace(microsecond=0).isoformat()
 
 
-def _build_conversation_context(history: List[ConversationMessage]) -> str:
+def _build_conversation_context(history: list[ConversationMessage]) -> str:
     if not history:
         return "(대화 시작)"
 

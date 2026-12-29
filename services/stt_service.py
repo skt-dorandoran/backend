@@ -5,7 +5,8 @@ import time
 import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from typing import AsyncIterator, Optional, Tuple
+from collections.abc import AsyncIterator
+from typing import Any
 
 from fastapi import UploadFile, WebSocket
 from fastapi.responses import StreamingResponse
@@ -40,7 +41,7 @@ def _utc_now_iso() -> str:
     return datetime.now(ZoneInfo("Asia/Seoul")).replace(microsecond=0).isoformat()
 
 
-def _extract_text_and_confidence(dg_msg: any):
+def _extract_text_and_confidence(dg_msg: Any):
     # dg_msg가 list면 첫 원소
     if isinstance(dg_msg, list):
         dg_msg = dg_msg[0] if dg_msg else {}
@@ -85,8 +86,8 @@ def _sse_pack(event_name: str, data: dict) -> str:
 async def transcribe_file_sse(
     file: UploadFile,
     *,
-    language: Optional[str] = None,
-    model: Optional[str] = None,
+    language: str | None = None,
+    model: str | None = None,
 ) -> StreamingResponse:
     """
     업로드된 파일을 chunk로 읽어 Deepgram Live WS로 스트리밍 전송하면서
@@ -190,7 +191,7 @@ async def transcribe_file_sse(
                 while time.perf_counter() < end_deadline:
                     try:
                         dg_msg = await asyncio.wait_for(recv_queue.get(), timeout=0.25)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         continue
 
                     if "_error" in dg_msg:
@@ -247,8 +248,8 @@ async def stream_transcribe_ws(
     encoding: str = "linear16",
     sample_rate: int = 16000,
     channels: int = 1,
-    language: Optional[str] = None,
-    model: Optional[str] = None,
+    language: str | None = None,
+    model: str | None = None,
 ):
     """
     클라이언트(=Kotlin)가 binary로 오디오 프레임을 보내면,
@@ -504,10 +505,6 @@ async def stream_transcribe_ws(
 
 from clients.deepgram_rest import transcribe_prerecorded
 
-def _utc_now_iso() -> str:
-    return datetime.now(ZoneInfo("Asia/Seoul")).replace(microsecond=0).isoformat()
-
-
 def _extract_best_alt(dg_json: dict):
     """
     Deepgram prerecorded 응답에서 transcript/confidence 추출(방어적)
@@ -535,8 +532,8 @@ def _extract_best_alt(dg_json: dict):
 async def transcribe_file_batch(
     file: UploadFile,
     *,
-    language: Optional[str] = None,
-    model: Optional[str] = None,
+    language: str | None = None,
+    model: str | None = None,
 ) -> TranscribeDoneResponse:
     file_bytes = await file.read()
 

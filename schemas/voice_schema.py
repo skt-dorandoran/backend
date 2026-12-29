@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Literal, Optional
+from typing import Literal
 
 
 class UploadVoiceSampleResponse(BaseModel):
@@ -14,7 +14,7 @@ class UploadVoiceSampleResponse(BaseModel):
 
 
 class VoiceDeleteRequest(BaseModel):
-    voiceId: Optional[str] = Field(default=None, description="삭제할 음성 모델 ID")
+    voiceId: str | None = Field(default=None, description="삭제할 음성 모델 ID")
 
 
 class VoiceDeleteResponse(BaseModel):

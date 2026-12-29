@@ -1,6 +1,6 @@
 import time
 import httpx
-from typing import Any, Dict, Optional
+from typing import Any
 
 from core.settings import settings
 
@@ -12,9 +12,9 @@ async def transcribe_prerecorded(
     file_bytes: bytes,
     *,
     content_type: str,
-    model: Optional[str] = None,
-    language: Optional[str] = None,
-) -> Dict[str, Any]:
+    model: str | None = None,
+    language: str | None = None,
+) -> dict[str, Any]:
     """
     Deepgram prerecorded(REST) STT
     - 입력: 일반 미디어 파일 바이트(wav/mp3/webm 등)

@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional, Literal, List, Dict, Any
+from typing import Literal, Any
 
 
 class TranscribeDoneResponse(BaseModel):
@@ -16,7 +16,7 @@ class StreamEvent(BaseModel):
     SSE/WS로 보내는 이벤트(권장 포맷)
     """
     type: Literal["interim", "final", "meta", "error", "done", "silence_detected"]
-    text: Optional[str] = None
-    confidence: Optional[float] = None
-    is_final: Optional[bool] = None
-    raw: Optional[Dict[str, Any]] = None
+    text: str | None = None
+    confidence: float | None = None
+    is_final: bool | None = None
+    raw: dict[str, Any] | None = None
