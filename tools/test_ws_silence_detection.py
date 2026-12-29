@@ -15,7 +15,6 @@ import sys
 import json
 import pyaudio
 import websockets
-from datetime import datetime
 
 
 # 오디오 설정
@@ -89,10 +88,10 @@ async def run_ws_test():
                         elif msg_type == "silence_detected":
                             duration = data.get("silenceDuration")
                             timestamp = data.get("timestamp")
-                            print(f"\n\n🔇 [침묵 감지!]")
+                            print("\n\n🔇 [침묵 감지!]")
                             print(f"   지속 시간: {duration}초")
                             print(f"   감지 시각: {timestamp}")
-                            print(f"   → 다시 말하면 타이머가 리셋됩니다.\n")
+                            print("   → 다시 말하면 타이머가 리셋됩니다.\n")
 
                         elif msg_type == "error":
                             print(f"\n❌ 에러: {data.get('text')}")
@@ -120,8 +119,8 @@ async def run_ws_test():
 
     except websockets.exceptions.WebSocketException as e:
         print(f"❌ WebSocket 연결 실패: {e}")
-        print(f"\n💡 서버가 실행 중인지 확인하세요:")
-        print(f"   python -m uvicorn main:app --reload")
+        print("\n💡 서버가 실행 중인지 확인하세요:")
+        print("   python -m uvicorn main:app --reload")
     except Exception as e:
         print(f"❌ 에러: {e}")
 
