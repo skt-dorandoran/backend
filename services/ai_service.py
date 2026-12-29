@@ -151,7 +151,7 @@ class AIService:
             ],
             response_format={"type": "json_object"},
             temperature=0.8,
-            max_tokens=500,
+            max_completion_tokens=500,
         )
 
         raw = json.loads(completion.choices[0].message.content)
@@ -193,7 +193,7 @@ class AIService:
             ],
             response_format={"type": "json_object"},
             temperature=0.8,
-            max_tokens=500,
+            max_completion_tokens=500,
             stream=True,
         )
 
@@ -319,7 +319,7 @@ class AIService:
             ],
             response_format={"type": "json_object"},
             temperature=0.3,
-            max_tokens=300,
+            max_completion_tokens=300,
         )
 
         raw = json.loads(completion.choices[0].message.content)
