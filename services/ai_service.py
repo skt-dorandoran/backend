@@ -1,6 +1,7 @@
 import json
 import time
 from datetime import datetime
+from functools import cached_property
 from zoneinfo import ZoneInfo
 from typing import AsyncIterator, List
 
@@ -127,8 +128,10 @@ def _build_conversation_context(history: List[ConversationMessage]) -> str:
 
 
 class AIService:
-    def __init__(self):
-        self._client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+    @cached_property
+    def _client(self) -> AsyncOpenAI:
+        # 키가 비어 있으면 생성자에서 예외가 나므로, 서버 기동을 막지 않도록 처음 쓸 때 만든다.
+        return AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
 
     async def generate_response(self, request: GenerateResponseRequest) -> GenerateResponseResponse:
         start_time = time.time()
