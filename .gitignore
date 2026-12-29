@@ -208,6 +208,9 @@ __marimo__/
 
 # Docker 
 
+# 띄어쓰기 모델 (scripts/download_spacing_model.py로 받음)
+/models/
+
 # Test Files
 *.wav
 *.mp3

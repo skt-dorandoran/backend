@@ -14,5 +14,6 @@ README.md
 service-setting
 tools/*.wav
 uploads
+models
 npm
 npmdb
