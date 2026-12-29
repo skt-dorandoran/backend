@@ -143,6 +143,8 @@ uvicorn main:app --reload
 
 여기에 없는 환경변수는 배포에 전달되지 않아 기본값으로 동작합니다.
 
+새 이미지를 먼저 빌드하고 성공했을 때만 컨테이너를 교체하므로, 서비스가 멈추는 시간은 새 컨테이너가 뜨는 동안뿐입니다. 새 컨테이너가 2분 안에 헬스체크를 통과하지 못하면 이전 컨테이너로 되돌리고 배포를 실패로 끝냅니다. 직전 이미지는 `<IMAGE_NAME>:previous`로 하나만 남깁니다. `APP_DIR`은 배포할 때마다 지우고 다시 받는 폴더이므로 배포 전용으로 지정해야 합니다.
+
 서버 구축 문서: [AWS Lightsail](service-setting/01_aws-lightsail.md), [Docker](service-setting/02_docker.md), [Nginx Proxy Manager](service-setting/03_nginx-proxy-manager.md)
 
 ## 라이브러리
