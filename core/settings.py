@@ -1,4 +1,5 @@
 import os
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 
@@ -39,6 +40,12 @@ class Settings(BaseSettings):
     ELEVENLABS_TTS_MODEL_ID: str = "eleven_multilingual_v2"
     ELEVENLABS_BASE_URL: str = "https://api.elevenlabs.io"
 
+    # 다른 출처의 웹페이지에서 API를 부를 때만 필요 (쉼표로 구분, 비우면 허용 안 함)
+    CORS_ALLOW_ORIGINS: str = ""
+
+    # 업로드 요청 하나의 최대 크기 (MB)
+    MAX_UPLOAD_MB: int = 50
+
     # 파일 업로드 디렉토리
     UPLOAD_DIR: Path = Path("uploads/voice_samples")
 
@@ -48,6 +55,20 @@ class Settings(BaseSettings):
         env_ignore_empty=True,  # 빈 값은 미설정으로 보고 기본값 사용
         extra="ignore",
     )
+
+    @field_validator("ELEVENLABS_BASE_URL")
+    @classmethod
+    def _normalize_base_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if not value:
+            return "https://api.elevenlabs.io"
+        if not value.startswith(("http://", "https://")):
+            value = f"https://{value}"
+        return value
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip() for o in self.CORS_ALLOW_ORIGINS.split(",") if o.strip()]
 
 settings = Settings()
 

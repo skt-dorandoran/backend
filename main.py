@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
+from core.body_limit import BodySizeLimitMiddleware
 from core.settings import settings
 from routers import stt_router, voice_router, ai_router, crisis_router
 
@@ -21,13 +22,16 @@ app.include_router(crisis_router.router)
 # 설정값 출력 (디버깅용)
 # print(settings.ENV)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # 모든 도메인에서 요청 허용
-    allow_credentials=True,
-    allow_methods=["*"],  # 모든 HTTP 메서드 허용
-    allow_headers=["*"],  # 모든 헤더 허용
-)
+app.add_middleware(BodySizeLimitMiddleware, max_upload_bytes=settings.MAX_UPLOAD_MB * 1024 * 1024)
+
+# 앱(Android)은 CORS 대상이 아니다. 웹 클라이언트가 필요하면 CORS_ALLOW_ORIGINS에 출처를 추가한다.
+if settings.cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 @app.get("/")
 def main():
