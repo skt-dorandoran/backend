@@ -10,15 +10,17 @@ class ComprehensionCheckRequest(BaseModel):
 
 
 class ComprehensionCheckResponse(BaseModel):
-    status: Literal["ok", "monitoring", "alert", "error"]
-    callId: str
-    keywordMatched: bool
-    matchedKeywords: list[str] | None = None
-    duplicateDetected: bool | None = None
-    failureCount: int
-    threshold: int
-    enableAiCorrection: bool | None = None
-    timestamp: str  # ISO 8601 (UTC, Z)
+    status: Literal["ok", "monitoring", "alert", "error"] = Field(
+        description="`ok`: 새로 감지한 표현 없음, `monitoring`: 감지했지만 기준 미만, `alert`: 기준 도달"
+    )
+    callId: str = Field(description="통화 ID")
+    keywordMatched: bool = Field(description="이해 실패 표현이 있는지 여부")
+    matchedKeywords: list[str] | None = Field(default=None, description="감지한 표현")
+    duplicateDetected: bool | None = Field(default=None, description="10초 안에 같은 표현이 반복되어 세지 않았으면 `true`")
+    failureCount: int = Field(description="지금까지 센 횟수. 기준에 도달하거나 2분 동안 말이 없으면 0부터 다시 셉니다.")
+    threshold: int = Field(description="기준 횟수")
+    enableAiCorrection: bool | None = Field(default=None, description="기준에 도달해 AI 교정으로 바꿔야 하면 `true`")
+    timestamp: str = Field(description="판정 시각 (ISO 8601, KST)")
 
 
 class ComprehensionCheckErrorResponse(BaseModel):
