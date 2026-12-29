@@ -1,11 +1,19 @@
 import argparse
 import asyncio
+import os
 import time
 
 import httpx
 import sounddevice as sd
 
 # python tools/test_synthesize_pcm_realtime.py --voice-id YOUR_VOICE_ID
+
+
+def auth_headers() -> dict[str, str]:
+    """토큰이 셸 기록에 남지 않도록 인자 대신 환경변수로 받는다."""
+    token = os.environ.get("API_ACCESS_TOKEN", "")
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
 
 async def main():
     p = argparse.ArgumentParser()
@@ -27,12 +35,10 @@ async def main():
 
     t0 = time.perf_counter()
     async with httpx.AsyncClient(timeout=None) as client:
-        async with client.stream("POST", args.url, json=payload) as r:
+        async with client.stream("POST", args.url, json=payload, headers=auth_headers()) as r:
             if r.status_code != 200:
-                try:
-                    print("Error JSON:", r.json())
-                except Exception:
-                    print("Error text:", await r.aread())
+                await r.aread()
+                print(f"Error {r.status_code}:", r.text)
                 return
 
             print("Streaming realtime playback... (PCM 16kHz, s16le)")

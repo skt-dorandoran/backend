@@ -9,6 +9,21 @@
     pip install -r requirements-tools.txt
     ```
 
+## 인증
+백엔드 서버를 거치는 테스트에는 토큰이 필요합니다. 서버를 띄운 뒤 `.env`의 `AUTH_ACCESS_CODES`에 적은 접속 코드로 토큰을 받아 환경변수에 넣습니다. 스크립트가 이 값을 읽어 요청에 붙입니다.
+```bash
+read -rs ACCESS_CODE   # 접속 코드 입력
+export API_ACCESS_TOKEN=$(curl -s http://127.0.0.1:8000/api/v1/auth/register \
+  -H 'Content-Type: application/json' -d "{\"accessCode\":\"$ACCESS_CODE\"}" \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["accessToken"])')
+```
+음성 모델은 만든 토큰으로만 쓸 수 있습니다. TTS 테스트에 쓸 모델도 같은 토큰으로 만듭니다.
+```bash
+curl http://127.0.0.1:8000/api/v1/voice/clone -H "Authorization: Bearer $API_ACCESS_TOKEN" \
+  -F modelName=test -F modelFile=@sample.wav
+```
+다른 음성 모델로 테스트하거나 `index.html`을 쓸 때는 `.env`에 `AUTH_ENABLED=false`를 적어 인증을 끕니다. 로컬 환경에서만 끌 수 있습니다.
+
 ## STT 테스트
 ### test_deepgram_local_latency.py
 테스트 1단계, 로컬 파일을 입력받아 속도를 측정합니다.
@@ -74,7 +89,7 @@ python -m uvicorn main:app --reload
 - `test_ws_silence_detection.py`는 **백엔드 서버 경유** (서버 필수)
 
 ### index.html
-테스트 4단계, 간이적인 프론트엔드-웹소켓 연결로 로컬에서 사용자가 마이크로 음성을 입력하여 출력을 확인합니다.
+테스트 4단계, 간이적인 프론트엔드-웹소켓 연결로 로컬에서 사용자가 마이크로 음성을 입력하여 출력을 확인합니다. 브라우저의 WebSocket은 인증 헤더를 보낼 수 없어 [인증을 끈 서버](#인증)에서만 동작합니다.
 
 로컬 프론트엔드의 실행을 위해 main.py에서 기존의 @app.get("/") 부분을 주석 처리하고
 ```
@@ -130,7 +145,7 @@ async def get_test_page():
 아래 테스트는 OpenAI API를 요구합니다.
 
 ### index-2.html
-간이적인 프론트엔드로 로컬에서 사용자가 문장을 입력하여 openai의 응답 결과와 응답 시간을 확인합니다.
+간이적인 프론트엔드로 로컬에서 사용자가 문장을 입력하여 openai의 응답 결과와 응답 시간을 확인합니다. 화면의 accessToken 칸에 [토큰](#인증)을 붙여 넣습니다.
 
 로컬 프론트엔드의 실행을 위해 main.py에서 기존의 @app.get("/") 부분을 주석 처리하고
 ```
