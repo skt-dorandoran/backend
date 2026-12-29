@@ -1,3 +1,7 @@
+import logging
+import string
+from urllib.parse import quote
+
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -11,14 +15,16 @@ from schemas.ai_schema import (
     CorrectSpeechResponse,
 )
 from services.ai_service import AIService
-from services.tts_service import ElevenTTSService, ElevenTTSError
+from services.tts_service import ElevenTTSError, ElevenTTSService, ElevenVoiceNotFoundError
 
 router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
 ai_service = AIService()
+logger = logging.getLogger(__name__)
 
 tts_service = ElevenTTSService(
     api_key=settings.ELEVENLABS_API_KEY,
     model_id=settings.ELEVENLABS_TTS_MODEL_ID,
+    base_url=settings.ELEVENLABS_BASE_URL,
 )
 
 
@@ -70,17 +76,18 @@ async def synthesize_response(req: SynthesizeRequest):
             voice_id=req.voiceId,
             text=req.text,
         )
+    except ElevenVoiceNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except ElevenTTSError as e:
-        msg = str(e)
-        if "voice" in msg.lower() and "not found" in msg.lower():
-            raise HTTPException(status_code=404, detail="음성 클론 모델을 찾을 수 없습니다")
-        raise HTTPException(status_code=400, detail=msg)
-    except Exception:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error("synthesize-response failed: %s", type(e).__name__)
         raise HTTPException(status_code=500, detail="음성 합성 중 오류가 발생했습니다")
 
     headers = {
         "Content-Disposition": 'attachment; filename="response_audio.wav"',
-        "X-Call-Id": req.callId,
+        # 헤더에 넣을 수 없는 문자(한글, 줄바꿈 등)는 퍼센트 인코딩한다.
+        "X-Call-Id": quote(req.callId, safe=string.punctuation + " "),
         "X-Duration": str(m["duration_ms"]),
         "X-Sample-Rate": str(m["sample_rate"]),
         "X-Processing-Time": str(m["processing_ms"]),
