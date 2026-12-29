@@ -210,8 +210,6 @@ Variables 중 모델과 언어, 시간, 주소 항목은 등록하지 않으면 
 
 ## 역할 분담
 
-커밋 이력을 기준으로 정리했습니다.
-
 | 이름 | 담당 |
 | --- | --- |
 | 한재용 ([rigizer](https://github.com/rigizer)) | 저장소 생성, PR 병합, 1:1 통화용 WebRTC 시그널링과 TURN 서버(`feature/virtual-phonecall` 브랜치) |
