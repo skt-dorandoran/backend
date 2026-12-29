@@ -10,7 +10,7 @@
 
 | 기능 | 설명 | 사용 서비스 |
 | --- | --- | --- |
-| 실시간 음성 인식 | WebSocket으로 받은 음성을 자막으로 변환하고 한국어 띄어쓰기를 보정 | Deepgram Nova-3, PyKoSpacing |
+| 실시간 음성 인식 | WebSocket으로 받은 음성을 자막으로 변환하고 한국어 띄어쓰기를 보정 | Deepgram Nova-3, PyKoSpacing 모델 |
 | 침묵 감지 | 지정한 시간 동안 말이 없으면 알림 | 자체 구현 |
 | 이해 실패 감지 | "다시 말해주세요" 같은 표현이 2회 쌓이면 AI 교정 전환 신호 전송 | 자체 구현 |
 | 답변 추천 | 대화 맥락에 맞는 답변 2개를 스트리밍으로 생성 | OpenAI GPT-6 Luna |
@@ -36,7 +36,8 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | `services/` | 기능 구현 |
 | `clients/` | Deepgram 연결 |
 | `docs/` | [실시간 음성 인식 WebSocket 문서](docs/websocket.md) |
-| `tests/` | 인증, API 문서 자동 테스트 |
+| `scripts/` | 띄어쓰기 모델 다운로드 |
+| `tests/` | 인증, API 문서, 띄어쓰기 자동 테스트 |
 | `tools/` | [로컬 테스트 스크립트](tools/README.md) |
 | `service-setting/` | 서버 구축 문서 |
 
@@ -111,18 +112,21 @@ docker compose logs -f
 docker compose down
 ```
 
-`http://localhost:8000`에 접속해 문구가 나오면 정상입니다. 8000번 포트를 이미 쓰고 있다면 `.env`의 `HOST_PORT`를 바꿉니다. TensorFlow가 포함되어 첫 빌드는 오래 걸립니다.
+`http://localhost:8000`에 접속해 문구가 나오면 정상입니다. 8000번 포트를 이미 쓰고 있다면 `.env`의 `HOST_PORT`를 바꿉니다.
 
 ### 로컬
 
-Python 3.14가 필요합니다. TensorFlow가 아직 3.15를 지원하지 않습니다.
+Python 3.15가 필요합니다.
 
 ```bash
-python3.14 -m venv .venv
+python3.15 -m venv .venv
 source .venv/bin/activate        # Windows: .\.venv\Scripts\activate
 pip install -r requirements.txt
+python scripts/download_spacing_model.py
 uvicorn main:app --reload
 ```
+
+`download_spacing_model.py`는 띄어쓰기 모델(약 2.4MB)을 `models/`에 받습니다. 한 번만 실행하면 되고, 모델이 없으면 서버가 뜨지 않습니다. Docker에서는 이미지를 빌드할 때 받습니다.
 
 자동 테스트는 외부 API와 `.env` 없이 실행할 수 있습니다.
 
@@ -192,15 +196,17 @@ Variables 중 모델과 언어, 시간, 주소 항목은 등록하지 않으면 
 
 | 구분 | 이름 | 버전 |
 | --- | --- | --- |
-| 언어 | Python | 3.14 |
-| 웹 서버 | FastAPI / Uvicorn | 0.170.1 / 0.58.0 |
+| 언어 | Python | 3.15 |
+| 웹 서버 | FastAPI / Uvicorn | 0.170.3 / 0.58.0 |
 | 데이터 검증, 설정 | Pydantic / pydantic-settings | 2.14.4 / 2.16.4 |
 | 인증 토큰 | PyJWT | 2.15.1 |
 | 통신 | websockets / HTTPX | 17.4 / 0.29.0 |
 | AI SDK | openai / elevenlabs | 3.76.1 / 2.86.0 |
-| 띄어쓰기 보정 | PyKoSpacing / TensorFlow | 0.5 / 2.22.1 |
+| 띄어쓰기 보정 | NumPy / PyKoSpacing 모델 | 2.6.0 / 0.5 |
 
-직접 쓰는 라이브러리는 `requirements.in`에 적고, `requirements.txt`는 그 파일로 생성합니다. 생성 명령은 `requirements.in` 첫머리에 있습니다. setuptools는 PyKoSpacing이 사용하는 `pkg_resources` 때문에 81 버전에 묶여 있습니다.
+직접 쓰는 라이브러리는 `requirements.in`에 적고, `requirements.txt`는 그 파일로 생성합니다. 생성 명령은 `requirements.in` 첫머리에 있습니다.
+
+띄어쓰기는 [PyKoSpacing](https://github.com/haven-jeon/PyKoSpacing) 0.5의 모델을 `services/korean_spacing.py`에서 NumPy로 직접 계산합니다. PyKoSpacing 패키지에 필요한 TensorFlow가 Python 3.15를 지원하지 않기 때문입니다. 모델은 GPL-3.0이며 저장소에 넣지 않고, 고정된 커밋의 원본을 받아 SHA-256으로 확인합니다.
 
 ## 역할 분담
 
