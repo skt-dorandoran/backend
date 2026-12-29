@@ -22,7 +22,7 @@ else:
 
 class Settings(BaseSettings):
     # ENV의 기본값을 동적으로 설정
-    ENV: str = os.getenv("ENV", "local")  # 이 부분 수정
+    ENV: str = os.getenv("ENV") or "local"
     
     # Deepgram 설정
     DEEPGRAM_API_KEY: str = ""
@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env" if is_local() else None,
         env_file_encoding="utf-8",
+        env_ignore_empty=True,  # 빈 값은 미설정으로 보고 기본값 사용
         extra="ignore",
     )
 
@@ -55,6 +56,3 @@ settings = Settings()
 # print(f"🔑 DEEPGRAM_API_KEY 설정됨: {bool(settings.DEEPGRAM_API_KEY)}")
 # print(f"🔑 OPENAI_API_KEY 설정됨: {bool(settings.OPENAI_API_KEY)}")
 # print(f"🔑 ELEVENLABS_API_KEY 설정됨: {bool(settings.ELEVENLABS_API_KEY)}")
-
-# 디렉토리 생성
-settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
