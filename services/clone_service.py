@@ -12,12 +12,14 @@ class ElevenLabsService:
     def __init__(self, api_key: str, base_url: str = "https://api.elevenlabs.io"):
         self.client = ElevenLabs(api_key=api_key, base_url=base_url)
 
-    def create_voice_clone(self, name: str, file_bytes_list: list[bytes]) -> str:
+    def create_voice_clone(self, name: str, file_bytes_list: list[bytes], description: str | None = None) -> str:
         files = [BytesIO(b) for b in file_bytes_list]
+        extra = {} if description is None else {"description": description}
         try:
             voice = self.client.voices.ivc.create(
                 name=name,
                 files=files,
+                **extra,
             )
         except Exception as e:
             # 구독/권한 문제(예: can_not_use_instant_voice_cloning)도 여기로 들어옴

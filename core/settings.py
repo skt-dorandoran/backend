@@ -1,5 +1,5 @@
 import os
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 
@@ -49,11 +49,18 @@ class Settings(BaseSettings):
     # 파일 업로드 디렉토리
     UPLOAD_DIR: Path = Path("uploads/voice_samples")
 
+    # API 인증 (core/auth.py에서 값을 검사한다)
+    AUTH_ENABLED: bool = True
+    AUTH_SECRET: SecretStr = SecretStr("")
+    # 앱에 입력할 접속 코드 (쉼표로 구분)
+    AUTH_ACCESS_CODES: SecretStr = SecretStr("")
+
     model_config = SettingsConfigDict(
         env_file=".env" if is_local() else None,
         env_file_encoding="utf-8",
         env_ignore_empty=True,  # 빈 값은 미설정으로 보고 기본값 사용
         extra="ignore",
+        hide_input_in_errors=True,  # 설정 오류 메시지에 비밀 값이 찍히지 않게 한다
     )
 
     @field_validator("ELEVENLABS_BASE_URL")

@@ -2,12 +2,13 @@ import logging
 import string
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Literal
 from collections.abc import AsyncIterator
 
+from core.auth import get_device_id
 from core.settings import settings
 from schemas.ai_schema import (
     GenerateResponseRequest,
@@ -17,6 +18,7 @@ from schemas.ai_schema import (
 )
 from services.ai_service import AIService
 from services.tts_service import ElevenTTSError, ElevenTTSService, ElevenVoiceNotFoundError
+from services.voice_ownership import VoiceLookupError, VoiceNotFoundError, voice_ownership
 
 router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
 ai_service = AIService()
@@ -81,17 +83,24 @@ class SynthesizeRequest(BaseModel):
     sourceType: Literal["ai_response", "corrected", "typed"]
 
 @router.post("/synthesize-response")
-async def synthesize_response(req: SynthesizeRequest):
+async def synthesize_response(req: SynthesizeRequest, request: Request):
     # print(f"DEBUG: voiceId received: '{req.voiceId}'")
 
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="텍스트 필드는 필수입니다")
 
     try:
+        await voice_ownership.require_owner(req.voiceId.strip(), get_device_id(request))
         wav_bytes, m = await tts_service.synthesize_wav_with_metrics(
             voice_id=req.voiceId,
             text=req.text,
         )
+    except HTTPException:
+        raise
+    except VoiceNotFoundError:
+        raise HTTPException(status_code=404, detail="음성 클론 모델을 찾을 수 없습니다")
+    except VoiceLookupError:
+        raise HTTPException(status_code=502, detail="음성 모델 정보를 확인하지 못했습니다")
     except ElevenVoiceNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except ElevenTTSError as e:

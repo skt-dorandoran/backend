@@ -163,6 +163,10 @@
       <label for="baseUrl">Base URL</label>
       <input id="baseUrl" value="http://127.0.0.1:8000/api/v1/ai" />
     </div>
+    <div class="field">
+      <label for="accessToken">accessToken (인증을 끈 서버면 비워 둠)</label>
+      <input id="accessToken" type="password" autocomplete="off" />
+    </div>
     <div class="grid-2">
       <div class="field">
         <label for="callId">callId</label>
@@ -312,12 +316,19 @@
         .join("\n\n");
     }
 
+    function requestHeaders() {
+      const headers = { "Content-Type": "application/json" };
+      const token = document.getElementById("accessToken").value.trim();
+      if (token) headers.Authorization = "Bearer " + token;
+      return headers;
+    }
+
     async function runStatic(baseUrl, payload) {
       const started = performance.now();
       ui.staticStatus.textContent = "상태: 요청 중";
       const res = await fetch(baseUrl + "/generate-response-static", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: requestHeaders(),
         body: JSON.stringify(payload),
       });
       const ttfb = performance.now() - started;
@@ -351,7 +362,7 @@
 
       const res = await fetch(baseUrl + "/generate-response", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: requestHeaders(),
         body: JSON.stringify(payload),
       });
 

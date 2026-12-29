@@ -28,15 +28,16 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | 경로 | 내용 |
 | --- | --- |
 | `main.py` | 앱 생성, 라우터와 미들웨어 등록 |
-| `core/` | 환경변수 설정, 요청 크기 제한 |
+| `core/` | 환경변수 설정, 인증, 호출 횟수와 요청 크기 제한 |
 | `routers/` | API 경로 |
 | `schemas/` | 요청, 응답 형식 |
 | `services/` | 기능 구현 |
 | `clients/` | Deepgram 연결 |
+| `tests/` | 인증 자동 테스트 |
 | `tools/` | [로컬 테스트 스크립트](tools/README.md) |
 | `service-setting/` | 서버 구축 문서 |
 
-데이터베이스는 없습니다. 통화별 이해 실패 횟수만 메모리에 두므로 서버를 재시작하면 초기화됩니다.
+데이터베이스는 없습니다. 통화별 이해 실패 횟수와 호출 횟수 제한 기록은 메모리에만 두므로 서버를 재시작하면 초기화됩니다.
 
 ## API
 
@@ -45,6 +46,8 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
 | GET | `/` | 서버 동작 확인 |
+| POST | `/api/v1/auth/register` | 접속 코드로 토큰 발급 |
+| POST | `/api/v1/auth/refresh` | 토큰 갱신 |
 | WS | `/api/v1/speech/transcribe/ws` | 실시간 음성 인식, 침묵 감지, 이해 실패 감지 |
 | POST | `/api/v1/speech/transcribe` | 음성 파일 인식 (SSE 응답, 개발용) |
 | POST | `/api/v1/ai/generate-response` | 답변 추천 (JSON을 나눠서 전송) |
@@ -54,7 +57,30 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | POST | `/api/v1/voice/clone` | 음성 클론 생성 |
 | DELETE | `/api/v1/voice/{voiceId}` | 음성 클론 삭제 |
 
-모든 API에는 아직 인증이 없습니다. 서버 주소를 아는 사람은 누구나 호출할 수 있습니다.
+### 인증
+
+`/`, API 문서, 등록 API를 뺀 모든 HTTP와 WebSocket 요청에 `Authorization: Bearer <토큰>` 헤더가 필요합니다.
+
+1. 운영자가 접속 코드를 정해 `AUTH_ACCESS_CODES`에 넣고 사용자에게 알려 줍니다.
+2. 앱이 `POST /api/v1/auth/register`에 `{"accessCode": "..."}`를 보내면 토큰을 받습니다. 서버는 등록할 때마다 새 기기 ID를 만들어 토큰에 넣습니다.
+3. 토큰은 90일 동안 유효합니다. 만료되기 전에 `POST /api/v1/auth/refresh`를 부르면 기기 ID가 같은 새 토큰을 받습니다.
+
+토큰이 없거나 유효하지 않으면 401, 호출 횟수를 넘으면 429와 `Retry-After` 헤더를 반환합니다. WebSocket도 연결 전에 같은 상태 코드로 거부합니다.
+
+**음성 모델**은 만든 기기만 쓰고 지울 수 있으며, 아니면 403을 반환합니다. 소유자는 ElevenLabs 음성의 `description`에 저장하므로 이 값을 직접 고치면 안 됩니다. 앱을 다시 등록하면 기기 ID가 바뀌어 이전 음성 모델을 쓸 수 없으니 새로 만들어야 합니다. 주인이 없어진 모델은 ElevenLabs에서 직접 지웁니다.
+
+**호출 횟수 제한**은 아래와 같습니다. 짧은 시간에 몰아서 써도 되고, 쓴 만큼 시간이 지나면서 다시 채워집니다.
+
+| 대상 | 제한 |
+| --- | --- |
+| 등록 | IP마다 10분에 10회, 전체 10분에 100회 |
+| 음성 클론 생성 | 기기마다 1시간에 20회 |
+| 실시간 음성 인식 연결 | 기기마다 1분에 30회 |
+| 나머지 API | 기기마다 1분에 120회 |
+
+횟수는 서버 프로세스의 메모리에서 셉니다. Uvicorn 워커나 서버를 여러 개로 늘리면 각각 따로 세어 제한이 그만큼 느슨해지므로, 그때는 Redis 같은 공용 저장소로 바꿔야 합니다.
+
+접속 코드를 바꿔도 이미 발급한 토큰은 만료될 때까지 유효합니다. 모든 토큰을 바로 무효로 만들려면 `AUTH_SECRET`을 바꿉니다. 이때 모든 기기가 다시 등록해야 하고 기존 음성 모델은 쓸 수 없게 됩니다.
 
 ### 실시간 음성 인식
 
@@ -78,7 +104,7 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 
 ## 구동
 
-먼저 환경변수 파일을 만들고 [API 키](#환경변수)를 채웁니다. 키가 비어 있어도 서버는 뜨지만 해당 기능은 오류를 반환합니다.
+먼저 환경변수 파일을 만들고 [인증 값과 API 키](#환경변수)를 채웁니다. 인증 값(`AUTH_SECRET`, `AUTH_ACCESS_CODES`)이 없으면 서버가 뜨지 않습니다. API 키는 비어 있어도 서버가 뜨지만 해당 기능은 오류를 반환합니다.
 
 ```bash
 cp .env.example .env
@@ -105,6 +131,12 @@ pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 
+인증 테스트는 외부 API와 `.env` 없이 실행할 수 있습니다.
+
+```bash
+python -m unittest discover -s tests
+```
+
 ## 환경변수
 
 `.env`는 저장소에 올리지 않습니다. 비워 둔 항목은 기본값을 사용합니다.
@@ -113,6 +145,10 @@ uvicorn main:app --reload
 | --- | --- | --- |
 | `ENV` | `local` | 비어 있거나 `local`이면 `.env`를 읽습니다. 운영 배포에서는 `production`입니다. |
 | `HOST_PORT` | `8000` | Docker Compose로 띄울 때 여는 포트 |
+| `AUTH_SECRET` | 없음 | **비밀 값, 필수.** 토큰 서명 키 (32바이트 이상) |
+| `AUTH_ACCESS_CODES` | 없음 | **비밀 값, 필수.** 앱에 입력할 접속 코드 (12자 이상, 쉼표로 구분) |
+| `AUTH_ENABLED` | `true` | `false`면 인증을 끕니다. `ENV`가 `local`일 때만 끌 수 있습니다. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | `X-Forwarded-For` 헤더를 믿을 프록시의 IP나 대역 (Uvicorn 설정). 운영 배포에서는 배포 시점에 같은 Docker 네트워크에 있는 컨테이너(Nginx Proxy Manager)의 IP를 자동으로 넣습니다. 그 IP가 바뀌면 모든 사용자가 등록 횟수 제한을 함께 쓰게 되므로 다시 배포합니다. |
 | `CORS_ALLOW_ORIGINS` | 없음 | 다른 출처의 웹페이지에서 API를 부를 때 허용할 주소 (쉼표로 구분) |
 | `MAX_UPLOAD_MB` | `50` | 업로드 요청 하나의 최대 크기. 파일이 없는 요청은 1MB로 고정입니다. |
 | `DEEPGRAM_API_KEY` | 없음 | **비밀 값.** 음성 인식에 필요 |
@@ -126,6 +162,15 @@ uvicorn main:app --reload
 | `ELEVENLABS_BASE_URL` | `https://api.elevenlabs.io` | ElevenLabs API 주소 |
 | `NPM_DB_PASSWORD`<br>`NPM_DB_ROOT_PASSWORD` | `docker-compose-static.yml` 참고 | **비밀 값.** 운영 서버의 Nginx Proxy Manager DB 비밀번호. DB를 처음 만들 때만 적용됩니다. |
 
+### 인증 값 생성
+
+```bash
+openssl rand -hex 32   # AUTH_SECRET
+openssl rand -hex 6    # AUTH_ACCESS_CODES (사용자나 그룹마다 하나씩 만들어 쉼표로 연결)
+```
+
+로컬과 운영 서버에는 서로 다른 값을 씁니다.
+
 ### API 키 발급
 
 - **Deepgram**: [콘솔](https://console.deepgram.com)에 로그인 → 프로젝트 선택 → Settings → API Keys → Create a New API Key
@@ -138,7 +183,7 @@ uvicorn main:app --reload
 
 `develop` 브랜치에 푸시하면 [GitHub Actions](.github/workflows/deploy-api.yml)가 서버에 접속해 이미지를 새로 빌드하고 컨테이너를 교체합니다. 배포에서는 `.env` 대신 저장소의 Actions Secrets와 Variables를 사용합니다.
 
-- Secrets: `SERVER_HOST`, `SERVER_USERNAME`, `SERVER_KEY`, `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`
+- Secrets: `SERVER_HOST`, `SERVER_USERNAME`, `SERVER_KEY`, `AUTH_SECRET`, `AUTH_ACCESS_CODES`, `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`
 - Variables: `APP_DIR`, `TARGET_BRANCH`, `REPO_URL`, `CONTAINER_NAME`, `IMAGE_NAME`, `CONTEXT_DIR`, `DEEPGRAM_MODEL`, `DEEPGRAM_LANGUAGE`, `DEEPGRAM_ENDPOINTING_MS`, `ELEVENLABS_TTS_MODEL_ID`, `ELEVENLABS_BASE_URL`
 
 여기에 없는 환경변수는 배포에 전달되지 않아 기본값으로 동작합니다.
@@ -154,6 +199,7 @@ uvicorn main:app --reload
 | 언어 | Python | 3.14 |
 | 웹 서버 | FastAPI / Uvicorn | 0.170.1 / 0.58.0 |
 | 데이터 검증, 설정 | Pydantic / pydantic-settings | 2.14.4 / 2.16.4 |
+| 인증 토큰 | PyJWT | 2.15.1 |
 | 통신 | websockets / HTTPX | 17.4 / 0.29.0 |
 | AI SDK | openai / elevenlabs | 3.76.1 / 2.86.0 |
 | 띄어쓰기 보정 | PyKoSpacing / TensorFlow | 0.5 / 2.22.1 |

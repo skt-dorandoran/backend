@@ -3,7 +3,8 @@ WebSocket STT API + 침묵 감지 기능 테스트
 
 사용법:
 1. 서버 실행: python -m uvicorn main:app --reload
-2. 이 스크립트 실행: python tools/test_ws_silence_detection.py
+2. 환경변수 API_ACCESS_TOKEN에 토큰 설정 (tools/README.md의 "인증" 참고)
+3. 이 스크립트 실행: python tools/test_ws_silence_detection.py
 
 침묵 감지 테스트:
 - 3초간 말하지 않으면 "silence_detected" 이벤트가 발생합니다.
@@ -11,6 +12,7 @@ WebSocket STT API + 침묵 감지 기능 테스트
 """
 
 import asyncio
+import os
 import sys
 import json
 import pyaudio
@@ -25,6 +27,9 @@ CHUNK = 8000  # 0.5초 단위
 
 # WebSocket 설정
 WS_URL = "ws://127.0.0.1:8000/api/v1/speech/transcribe/ws"
+
+# 인증을 끈 서버면 비워 둔다
+ACCESS_TOKEN = os.environ.get("API_ACCESS_TOKEN", "")
 
 # 침묵 감지 설정 (None이면 비활성화)
 SILENCE_THRESHOLD = 3.0  # 3초간 침묵 시 알림
@@ -57,9 +62,10 @@ async def mic_stream_generator(stop_event):
 async def run_ws_test():
     """WebSocket 서버에 연결하여 STT + 침묵 감지 테스트"""
     stop_event = asyncio.Event()
+    headers = {"Authorization": f"Bearer {ACCESS_TOKEN}"} if ACCESS_TOKEN else None
 
     try:
-        async with websockets.connect(WS_URL) as ws:
+        async with websockets.connect(WS_URL, additional_headers=headers) as ws:
             print(f"✅ WebSocket 연결 성공: {WS_URL}\n")
 
             # 1. 초기화 메시지 전송 (sampleRate + silenceThreshold)
@@ -119,7 +125,7 @@ async def run_ws_test():
 
     except websockets.exceptions.WebSocketException as e:
         print(f"❌ WebSocket 연결 실패: {e}")
-        print("\n💡 서버가 실행 중인지 확인하세요:")
+        print("\n💡 HTTP 401이면 API_ACCESS_TOKEN을, 아니면 서버가 실행 중인지 확인하세요:")
         print("   python -m uvicorn main:app --reload")
     except Exception as e:
         print(f"❌ 에러: {e}")
