@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # 파일 업로드 디렉토리
     UPLOAD_DIR: Path = Path("uploads/voice_samples")
 
+    # API 문서 화면(/docs, /redoc, /openapi.json). 비우면 로컬에서만 켠다.
+    API_DOCS_ENABLED: bool | None = None
+
     # API 인증 (core/auth.py에서 값을 검사한다)
     AUTH_ENABLED: bool = True
     AUTH_SECRET: SecretStr = SecretStr("")
@@ -72,6 +75,10 @@ class Settings(BaseSettings):
         if not value.startswith(("http://", "https://")):
             value = f"https://{value}"
         return value
+
+    @property
+    def docs_enabled(self) -> bool:
+        return is_local() if self.API_DOCS_ENABLED is None else self.API_DOCS_ENABLED
 
     @property
     def cors_origins(self) -> list[str]:

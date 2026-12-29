@@ -2,9 +2,11 @@ import logging
 
 from fastapi import APIRouter, File, Form, Path, Request, UploadFile, HTTPException
 
-from schemas.voice_schema import UploadVoiceSampleResponse, VoiceDeleteResponse
+from schemas.voice_schema import UploadVoiceSampleResponse, VoiceCloneResponse, VoiceDeleteResponse
+from schemas.error_schema import ErrorResponse, UpstreamErrorResponse
 from services.voice_service import VoiceService
 
+from core import api_docs
 from core.auth import get_device_id
 from core.settings import settings
 from services.clone_service import ElevenLabsService
@@ -47,12 +49,28 @@ _service = ElevenLabsService(
 )
 
 
-@router.post("/clone")
+@router.post(
+    "/clone",
+    response_model=VoiceCloneResponse,
+    operation_id="createVoiceClone",
+    summary="음성 클론 생성",
+    response_description="음성 모델 생성 성공",
+    responses={
+        400: api_docs.error("음성 파일이 아니거나 비어 있음, 파일이 25개를 넘음, 본문을 읽을 수 없음, ElevenLabs가 생성을 거부함", "modelFile은 음성 파일이어야 합니다"),
+        413: api_docs.error(api_docs.UPLOAD_TOO_LARGE, "요청 크기가 허용 범위를 넘었습니다"),
+        **api_docs.auth_errors("기기마다 1시간에 20회"),
+    },
+)
 async def create_voice_clone(
     request: Request,
-    modelName: str = Form(..., description="생성할 보이스 이름"),
-    modelFile: list[UploadFile] = File(..., description="m4a/wav/mp3 등 음성 샘플 파일들 (여러 개 가능)"),
+    modelName: str = Form(..., description="생성할 보이스 이름", examples=["내 목소리"]),
+    modelFile: list[UploadFile] = File(..., description="m4a/wav/mp3 등 음성 샘플 파일들 (1~25개)"),
 ):
+    """
+    음성 샘플로 사용자의 목소리 모델을 만들고 ID를 반환합니다.
+
+    만든 모델은 이 토큰의 기기만 쓰고 지울 수 있습니다. 파일은 저장하지 않고 ElevenLabs로 전달합니다.
+    """
     if not modelFile:
         raise HTTPException(status_code=400, detail="modelFile is required")
 
@@ -89,17 +107,33 @@ async def create_voice_clone(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@router.delete("/{voiceId}", response_model=VoiceDeleteResponse)
+@router.delete(
+    "/{voiceId}",
+    response_model=VoiceDeleteResponse,
+    operation_id="deleteVoice",
+    summary="음성 모델 삭제",
+    response_description="삭제 성공",
+    responses={
+        400: api_docs.error("voiceId 형식이 올바르지 않음", "voiceId 형식이 올바르지 않습니다"),
+        403: api_docs.error("다른 기기가 만들었거나 소유자를 알 수 없는 모델", "이 음성 모델을 사용할 권한이 없습니다"),
+        404: api_docs.error("없는 모델", "음성 클론 모델을 찾을 수 없습니다"),
+        500: api_docs.error("ElevenLabs에 연결하지 못함", "음성 모델 삭제 중 오류가 발생했습니다"),
+        502: api_docs.error(
+            "소유자를 확인하지 못했거나 ElevenLabs가 삭제를 거부함. 삭제를 거부한 경우만 `detail`이 객체입니다.",
+            "음성 모델 정보를 확인하지 못했습니다",
+            model=ErrorResponse | UpstreamErrorResponse,
+        ),
+        **api_docs.auth_errors(),
+    },
+)
 async def delete_voice(
     request: Request,
-    voiceId: str = Path(..., description="삭제할 음성 모델 ID"),
+    voiceId: str = Path(..., description="삭제할 음성 모델 ID (영문과 숫자 10~64자)", examples=["abcdefghij0123456789"]),
 ):
     """
-    ElevenLabs 음성 모델 삭제
-    
-    - **voiceId**: 삭제할 음성 ID
-    
-    DELETE /api/v1/voice/{voiceId}
+    만든 음성 모델을 ElevenLabs에서 삭제합니다. 되돌릴 수 없습니다.
+
+    요청 본문은 필요 없으며 보내도 무시합니다.
     """
     try:
         await voice_ownership.require_owner(voiceId, get_device_id(request))

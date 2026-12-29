@@ -33,7 +33,8 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | `schemas/` | 요청, 응답 형식 |
 | `services/` | 기능 구현 |
 | `clients/` | Deepgram 연결 |
-| `tests/` | 인증 자동 테스트 |
+| `docs/` | [실시간 음성 인식 WebSocket 문서](docs/websocket.md) |
+| `tests/` | 인증, API 문서 자동 테스트 |
 | `tools/` | [로컬 테스트 스크립트](tools/README.md) |
 | `service-setting/` | 서버 구축 문서 |
 
@@ -41,7 +42,13 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 
 ## API
 
-서버를 띄운 뒤 `http://localhost:8000/docs`에서 HTTP API의 전체 형식을 볼 수 있습니다.
+서버를 띄운 뒤 아래 주소에서 HTTP API의 요청, 응답, 오류 형식을 볼 수 있습니다. Swagger UI에서는 오른쪽 위 **Authorize**에 토큰을 넣고 바로 시험할 수 있습니다.
+
+- Swagger UI: `http://localhost:8000/docs`
+- ReDoc: `http://localhost:8000/redoc`
+- OpenAPI 스펙: `http://localhost:8000/openapi.json`
+
+로컬(`ENV=local`)에서만 기본으로 열립니다. 다른 환경에서 열거나 로컬에서 닫으려면 `API_DOCS_ENABLED`를 지정합니다.
 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
@@ -84,23 +91,7 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 
 ### 실시간 음성 인식
 
-1. 연결한 뒤 첫 메시지로 설정을 JSON 텍스트로 보냅니다.
-    ```json
-    {"sampleRate": 16000, "callId": "call_1", "silenceThreshold": 3.0}
-    ```
-    `callId`와 `silenceThreshold`(3초 이상)는 생략할 수 있습니다. `silenceThreshold`를 빼면 침묵을 감지하지 않습니다.
-2. 16bit 모노 PCM 음성을 바이너리로 계속 보냅니다.
-3. 필요하면 `{"type": "finalize"}`(남은 음성 즉시 인식)나 `{"type": "keepalive"}`를 보냅니다.
-
-서버가 보내는 메시지는 `type`으로 구분합니다.
-
-| type | 내용 |
-| --- | --- |
-| `interim` | 인식 중인 문장 |
-| `final` | 확정된 문장 |
-| `comprehension_check` | 이해 실패 감지 결과. `final`마다 전송하며, 기준에 도달하면 `enableAiCorrection`이 `true` |
-| `silence_detected` | 침묵 감지 |
-| `error` | 오류 |
+WebSocket으로 음성을 보내면 자막, 침묵 감지, 이해 실패 감지 결과를 받습니다. 연결 방법과 메시지 형식은 [WebSocket 문서](docs/websocket.md)에 있습니다.
 
 ## 구동
 
@@ -131,7 +122,7 @@ pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 
-인증 테스트는 외부 API와 `.env` 없이 실행할 수 있습니다.
+자동 테스트는 외부 API와 `.env` 없이 실행할 수 있습니다.
 
 ```bash
 python -m unittest discover -s tests
@@ -149,6 +140,7 @@ python -m unittest discover -s tests
 | `AUTH_ACCESS_CODES` | 없음 | **비밀 값, 필수.** 앱에 입력할 접속 코드 (12자 이상, 쉼표로 구분) |
 | `AUTH_ENABLED` | `true` | `false`면 인증을 끕니다. `ENV`가 `local`일 때만 끌 수 있습니다. |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | `X-Forwarded-For` 헤더를 믿을 프록시의 IP나 대역 (Uvicorn 설정). 운영 배포에서는 배포 시점에 같은 Docker 네트워크에 있는 컨테이너(Nginx Proxy Manager)의 IP를 자동으로 넣습니다. 그 IP가 바뀌면 모든 사용자가 등록 횟수 제한을 함께 쓰게 되므로 다시 배포합니다. |
+| `API_DOCS_ENABLED` | 로컬 `true`, 그 외 `false` | API 문서 화면을 열지 여부 |
 | `CORS_ALLOW_ORIGINS` | 없음 | 다른 출처의 웹페이지에서 API를 부를 때 허용할 주소 (쉼표로 구분) |
 | `MAX_UPLOAD_MB` | `50` | 업로드 요청 하나의 최대 크기. 파일이 없는 요청은 1MB로 고정입니다. |
 | `DEEPGRAM_API_KEY` | 없음 | **비밀 값.** 음성 인식에 필요 |

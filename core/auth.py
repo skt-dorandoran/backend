@@ -98,7 +98,7 @@ def get_device_id(request: Request) -> str | None:
 
 
 # 실제 검사는 AuthMiddleware가 한다. 이 의존성은 /docs에 토큰 입력란을 표시하는 용도다.
-docs_auth = [Depends(HTTPBearer(auto_error=False, description="등록 API로 받은 accessToken"))]
+docs_auth = [Depends(HTTPBearer(auto_error=False, bearerFormat="JWT", description="등록 API로 받은 accessToken"))]
 
 
 class AuthMiddleware:

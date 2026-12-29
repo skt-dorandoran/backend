@@ -14,9 +14,13 @@ SECRET = "test-secret-" + "x" * 32
 CODE = "test-code-0001"
 os.environ.update(
     ENV="test",
+    API_DOCS_ENABLED="true",
     AUTH_ENABLED="true",
     AUTH_SECRET=SECRET,
     AUTH_ACCESS_CODES=f"{CODE}, test-code-0002",
+    # 실수로라도 실제 키로 외부 API를 부르지 않도록 비운다.
+    OPENAI_API_KEY="",
+    DEEPGRAM_API_KEY="",
     ELEVENLABS_API_KEY="test",
     ELEVENLABS_BASE_URL="http://127.0.0.1:9",
 )
