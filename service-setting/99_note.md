@@ -22,7 +22,7 @@ Docker Image를 생성하기 위한 스크립트 파일, 나열된 명령문을 
 
 내부에 Base image가 존재해야 코드를 실행할 수 있음
 
-이 이미지는 Python 3.11.14-slim 등이 존재
+이 이미지는 Python 3.14.11-slim 등이 존재
 
 컨테이너를 만들기 위해 Dockerfile이 필요
 
