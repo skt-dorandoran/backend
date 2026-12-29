@@ -13,14 +13,19 @@ jobs:
   deploy:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    # 배포가 겹치면 컨테이너 교체와 되돌리기가 꼬이므로 하나씩 실행한다.
+    concurrency:
+      group: deploy-api
+      cancel-in-progress: false
     steps:
       - uses: appleboy/ssh-action@v1.2.5
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USERNAME }}
           key: ${{ secrets.SERVER_KEY }}
+          command_timeout: 30m
           # script_stop: true
-          envs: APP_DIR,TARGET_BRANCH,REPO_URL,CONTAINER_NAME,IMAGE_NAME,CONTEXT_DIR,DEEPGRAM_API_KEY,DEEPGRAM_ENDPOINTING_MS,DEEPGRAM_LANGUAGE,DEEPGRAM_MODEL,OPENAI_API_KEY,OPENAI_MODEL,ELEVENLABS_API_KEY,ELEVENLABS_TTS_MODEL_ID,ELEVENLABS_BASE_URL
+          envs: APP_DIR,TARGET_BRANCH,REPO_URL,CONTAINER_NAME,IMAGE_NAME,CONTEXT_DIR,AUTH_SECRET,AUTH_ACCESS_CODES,DEEPGRAM_API_KEY,DEEPGRAM_ENDPOINTING_MS,DEEPGRAM_LANGUAGE,DEEPGRAM_MODEL,OPENAI_API_KEY,OPENAI_MODEL,ELEVENLABS_API_KEY,ELEVENLABS_TTS_MODEL_ID,ELEVENLABS_BASE_URL
           script: |
             # stop_script: true 대체(1.0.3 부터 set -e로 대체됨)
             # https://www.inflearn.com/community/questions/1635430/appleboy-ssh-action-stop-script-%EB%8C%80%EC%B2%B4
@@ -30,26 +35,102 @@ jobs:
             echo "Deployment Script"
             echo "============================================"
 
+            : "${APP_DIR:?APP_DIR is empty}"
+            : "${TARGET_BRANCH:?TARGET_BRANCH is empty}"
+            : "${REPO_URL:?REPO_URL is empty}"
+            : "${CONTAINER_NAME:?CONTAINER_NAME is empty}"
+            : "${IMAGE_NAME:?IMAGE_NAME is empty}"
+            : "${CONTEXT_DIR:?CONTEXT_DIR is empty}"
+
+            # 이미지 이름에 태그가 붙어 있으면 떼고 배포용 태그를 만든다.
+            case "${IMAGE_NAME##*/}" in
+              *:*) IMAGE_REPO="${IMAGE_NAME%:*}" ;;
+              *) IMAGE_REPO="$IMAGE_NAME" ;;
+            esac
+            CANDIDATE_IMAGE="$IMAGE_REPO:candidate"
+            PREVIOUS_IMAGE="$IMAGE_REPO:previous"
+            PREVIOUS_CONTAINER="$CONTAINER_NAME-previous"
+
+            container_exists() {
+              docker container inspect "$1" >/dev/null 2>&1
+            }
+
+            container_health() {
+              docker container inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$1"
+            }
+
+            # 교체 도중 실패하면 이전 컨테이너를 그대로 다시 띄운다.
+            restore_previous() {
+              echo "==> Restore previous container"
+              docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+              docker rename "$PREVIOUS_CONTAINER" "$CONTAINER_NAME"
+              docker start "$CONTAINER_NAME"
+              if docker image inspect "$PREVIOUS_IMAGE" >/dev/null 2>&1; then
+                docker tag "$PREVIOUS_IMAGE" "$IMAGE_NAME"
+              fi
+            }
+
+            SWAPPING=false
+            on_exit() {
+              status=$?
+              trap - EXIT
+              set +e
+              if [ "$status" -ne 0 ]; then
+                echo "Error: Deployment failed"
+                if [ "$SWAPPING" = true ]; then
+                  if container_exists "$PREVIOUS_CONTAINER"; then
+                    restore_previous || echo "Error: Failed to restore previous container"
+                  else
+                    # 첫 배포라 되돌릴 컨테이너가 없으므로 실패한 컨테이너만 치운다.
+                    docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1
+                  fi
+                fi
+                docker rmi "$CANDIDATE_IMAGE" >/dev/null 2>&1
+              fi
+              exit "$status"
+            }
+            trap on_exit EXIT
+            trap 'exit 1' HUP INT TERM
+
+            # 이전 배포가 교체 도중 끊겼다면 서비스부터 되살린다. (정상 배포는 이 컨테이너를 남기지 않는다)
+            if container_exists "$PREVIOUS_CONTAINER"; then
+              if [ "$(container_health "$CONTAINER_NAME" 2>/dev/null)" = "running healthy" ]; then
+                docker rm -f "$PREVIOUS_CONTAINER"
+              else
+                restore_previous
+              fi
+            fi
+
             # 1. 소스 코드 준비 (Git)
             echo "==> Prepare repository"
-            rm -rf "$APP_DIR"
+            # 이전에 clone한 폴더일 때만 지운다.
+            if [ -d "$APP_DIR" ] && [ -n "$(ls -A "$APP_DIR")" ]; then
+              if [ ! -e "$APP_DIR/.git" ] || [ "$(cd "$APP_DIR" && pwd -P)" = "$(cd "$HOME" && pwd -P)" ]; then
+                echo "Error: APP_DIR is not a cloned repository: $APP_DIR"
+                exit 1
+              fi
+              rm -rf -- "$APP_DIR"
+            fi
             git clone -b "$TARGET_BRANCH" "$REPO_URL" "$APP_DIR"
 
             cd "$APP_DIR"
 
-            # 2. 기존 리소스 정리
-            echo "==> Stop existing container"
-            docker rm -f "$CONTAINER_NAME" || true
-
-            echo "==> Remove old image"
-            docker rmi "$IMAGE_NAME" || true
-
-            # 3. 도커 이미지 빌드 및 최적화
+            # 2. 새 이미지 빌드 (기존 컨테이너는 계속 동작)
+            # 지금 동작 중인 이미지가 되돌릴 대상이므로 그 전 이미지는 먼저 지워 공간을 확보한다.
             echo "==> Build image locally"
-            docker build -t "$IMAGE_NAME" "$CONTEXT_DIR"
+            docker rmi "$PREVIOUS_IMAGE" >/dev/null 2>&1 || true
+            docker build -t "$CANDIDATE_IMAGE" "$CONTEXT_DIR"
 
-            echo "==> Cleanup dangling images"
-            docker image prune -f
+            # 3. 기존 컨테이너를 멈추고 되돌릴 수 있게 보관
+            if container_exists "$CONTAINER_NAME"; then
+              echo "==> Stop existing container"
+              docker tag "$(docker container inspect -f '{{.Image}}' "$CONTAINER_NAME")" "$PREVIOUS_IMAGE"
+              docker rename "$CONTAINER_NAME" "$PREVIOUS_CONTAINER"
+              SWAPPING=true
+              docker stop "$PREVIOUS_CONTAINER"
+            fi
+            SWAPPING=true
+            docker tag "$CANDIDATE_IMAGE" "$IMAGE_NAME"
 
             # 4. 새 컨테이너 실행
             echo "==> Run container"
@@ -57,6 +138,9 @@ jobs:
               --network dorandoran \
               -p 8000:8000 \
               -e ENV="production" \
+              -e FORWARDED_ALLOW_IPS="$(docker network inspect dorandoran -f '{{range .Containers}}{{index (split .IPv4Address "/") 0}},{{end}}')" \
+              -e AUTH_SECRET="$AUTH_SECRET" \
+              -e AUTH_ACCESS_CODES="$AUTH_ACCESS_CODES" \
               -e DEEPGRAM_API_KEY="$DEEPGRAM_API_KEY" \
               -e DEEPGRAM_ENDPOINTING_MS="$DEEPGRAM_ENDPOINTING_MS" \
               -e DEEPGRAM_LANGUAGE="$DEEPGRAM_LANGUAGE" \
@@ -70,12 +154,30 @@ jobs:
 
             # 5. 헬스체크
             echo "==> Health check"
-            sleep 5
-            if ! docker ps | grep -q "$CONTAINER_NAME"; then
-              echo "Error: Container failed to start"
-              docker logs "$CONTAINER_NAME"
+            # Dockerfile의 HEALTHCHECK 결과를 최대 2분 기다린다.
+            HEALTH=starting
+            i=0
+            while [ "$i" -lt 60 ]; do
+              HEALTH="$(container_health "$CONTAINER_NAME")"
+              case "$HEALTH" in
+                "running healthy") break ;;
+                "running starting") ;;
+                *) break ;;
+              esac
+              i=$((i + 1))
+              sleep 2
+            done
+            if [ "$HEALTH" != "running healthy" ]; then
+              echo "Error: Health check failed ($HEALTH)"
+              docker logs --tail 100 "$CONTAINER_NAME"
               exit 1
             fi
+
+            # 6. 정리 (직전 이미지는 되돌리기용으로 previous 태그에 남긴다)
+            echo "==> Cleanup"
+            docker rm "$PREVIOUS_CONTAINER" >/dev/null 2>&1 || true
+            docker rmi "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
+            docker image prune -f || true
 
             echo "==> Deployment completed successfully"
 
@@ -86,6 +188,8 @@ jobs:
           CONTAINER_NAME: ${{ vars.CONTAINER_NAME }}
           IMAGE_NAME: ${{ vars.IMAGE_NAME }}
           CONTEXT_DIR: ${{ vars.CONTEXT_DIR }}
+          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+          AUTH_ACCESS_CODES: ${{ secrets.AUTH_ACCESS_CODES }}
           DEEPGRAM_ENDPOINTING_MS: ${{ vars.DEEPGRAM_ENDPOINTING_MS }}
           DEEPGRAM_LANGUAGE: ${{ vars.DEEPGRAM_LANGUAGE }}
           DEEPGRAM_MODEL: ${{ vars.DEEPGRAM_MODEL }}

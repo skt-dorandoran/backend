@@ -42,6 +42,7 @@ pydantic==2.14.4
 pydantic-core==2.50.5
 pydantic-settings==2.16.4
 pygments==2.21.1
+pyjwt==2.15.1
 pykospacing @ https://github.com/haven-jeon/PyKoSpacing/archive/b32a889cbd10b006d2f4aba118f0cd5b677e2979.tar.gz
 python-dotenv==1.2.5
 python-multipart==0.0.37

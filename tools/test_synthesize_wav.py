@@ -22,6 +22,12 @@ def play_wav_file(path: Path) -> None:
         os.system(f'xdg-open "{path}"')  # noqa: S605
 
 
+def auth_headers() -> dict[str, str]:
+    """토큰이 셸 기록에 남지 않도록 인자 대신 환경변수로 받는다."""
+    token = os.environ.get("API_ACCESS_TOKEN", "")
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 async def main():
     p = argparse.ArgumentParser()
     p.add_argument("--url", default="http://127.0.0.1:8000/api/v1/ai/synthesize-response")
@@ -44,12 +50,10 @@ async def main():
     t0 = time.perf_counter()
 
     async with httpx.AsyncClient(timeout=None) as client:
-        async with client.stream("POST", args.url, json=payload) as r:
+        async with client.stream("POST", args.url, json=payload, headers=auth_headers()) as r:
             if r.status_code != 200:
-                try:
-                    print("Error JSON:", r.json())
-                except Exception:
-                    print("Error text:", await r.aread())
+                await r.aread()
+                print(f"Error {r.status_code}:", r.text)
                 return
 
             # --- 메타데이터 헤더 출력 ---
