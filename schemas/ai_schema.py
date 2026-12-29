@@ -37,7 +37,7 @@ class CorrectSpeechRequest(BaseModel):
 
 class CorrectSpeechResponse(BaseModel):
     callId: str
-    correctedText: str = Field(description="GPT-4o가 교정한 텍스트")
+    correctedText: str = Field(description="AI가 교정한 텍스트")
     rawText: str = Field(description="입력 원본 (디버깅용)")
     confidence: float = Field(ge=0.0, le=1.0, description="교정 신뢰도")
     processingTime: int = Field(description="처리 시간 (ms)")

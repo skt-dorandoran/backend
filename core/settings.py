@@ -33,7 +33,7 @@ class Settings(BaseSettings):
 
     # OpenAI 설정
     OPENAI_API_KEY: str = ""
-    OPENAI_MODEL: str = "gpt-4o"
+    OPENAI_MODEL: str = "gpt-6-luna"
 
     # ElevenLabs 설정
     ELEVENLABS_API_KEY: str = ""

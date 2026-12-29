@@ -4,6 +4,7 @@ from datetime import datetime
 from functools import cached_property
 from zoneinfo import ZoneInfo
 from collections.abc import AsyncIterator
+from typing import Any
 
 from openai import AsyncOpenAI
 
@@ -114,6 +115,53 @@ JSON 형식:
 """
 
 
+def _json_schema(name: str, properties: dict[str, Any]) -> dict[str, Any]:
+    """Structured Outputs 형식. strict 모드는 모든 항목이 필수이고 추가 항목을 허용하지 않는다."""
+    return {
+        "type": "json_schema",
+        "json_schema": {"name": name, "strict": True, "schema": _object(properties)},
+    }
+
+
+def _object(properties: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+RESPONSES_FORMAT = _json_schema("suggested_responses", {
+    "responses": {
+        "type": "array",
+        "items": _object({
+            "id": {"type": "string"},
+            "text": {"type": "string"},
+            "tone": {"type": "string", "enum": ["friendly", "formal", "casual", "professional", "polite"]},
+            "priority": {"type": "integer"},
+        }),
+    },
+})
+
+CORRECTION_FORMAT = _json_schema("corrected_speech", {
+    "correctedText": {"type": "string"},
+    "confidence": {"type": "number"},
+})
+
+
+def _model_options(*, temperature: float) -> dict[str, Any]:
+    """모델 계열에 맞는 파라미터만 고른다.
+
+    - gpt-4 계열: 추론 모델이 아니므로 reasoning_effort를 보내지 않고 temperature를 쓴다.
+    - 그 외(추론 모델): 통화 중 응답이 늦어지지 않도록 추론을 끈다. temperature는 추론 모델에서
+      거부될 수 있어 보내지 않는다. "none"을 지원하지 않는 모델로는 바꿀 수 없다.
+    """
+    if settings.OPENAI_MODEL.startswith("gpt-4"):
+        return {"temperature": temperature}
+    return {"reasoning_effort": "none"}
+
+
 def _utc_now_iso_z() -> str:
     return datetime.now(ZoneInfo("Asia/Seoul")).replace(microsecond=0).isoformat()
 
@@ -149,8 +197,8 @@ class AIService:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
-            response_format={"type": "json_object"},
-            temperature=0.8,
+            response_format=RESPONSES_FORMAT,
+            **_model_options(temperature=0.8),
             max_completion_tokens=500,
         )
 
@@ -191,8 +239,8 @@ class AIService:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
-            response_format={"type": "json_object"},
-            temperature=0.8,
+            response_format=RESPONSES_FORMAT,
+            **_model_options(temperature=0.8),
             max_completion_tokens=500,
             stream=True,
         )
@@ -319,8 +367,8 @@ class AIService:
                 {"role": "system", "content": CORRECT_SPEECH_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
-            response_format={"type": "json_object"},
-            temperature=0.3,
+            response_format=CORRECTION_FORMAT,
+            **_model_options(temperature=0.3),
             max_completion_tokens=300,
         )
 
