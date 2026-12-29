@@ -1,12 +1,14 @@
 import logging
 
-from fastapi import APIRouter, File, Form, Path, UploadFile, HTTPException
+from fastapi import APIRouter, File, Form, Path, Request, UploadFile, HTTPException
 
 from schemas.voice_schema import UploadVoiceSampleResponse, VoiceDeleteResponse
 from services.voice_service import VoiceService
 
+from core.auth import get_device_id
 from core.settings import settings
 from services.clone_service import ElevenLabsService
+from services.voice_ownership import VoiceLookupError, VoiceNotFoundError, voice_ownership
 from starlette.concurrency import run_in_threadpool
 
 router = APIRouter(prefix="/api/v1/voice", tags=["voice"])
@@ -47,6 +49,7 @@ _service = ElevenLabsService(
 
 @router.post("/clone")
 async def create_voice_clone(
+    request: Request,
     modelName: str = Form(..., description="생성할 보이스 이름"),
     modelFile: list[UploadFile] = File(..., description="m4a/wav/mp3 등 음성 샘플 파일들 (여러 개 가능)"),
 ):
@@ -66,11 +69,17 @@ async def create_voice_clone(
             raise HTTPException(status_code=400, detail=f"Empty file: {f.filename}")
         file_bytes_list.append(data)
 
+    device_id = get_device_id(request)
     try:
         # SDK가 동기 방식이라 이벤트 루프(실시간 STT 등)를 막지 않도록 스레드에서 실행한다.
         voice_id = await run_in_threadpool(
-            _service.create_voice_clone, name=modelName, file_bytes_list=file_bytes_list
+            _service.create_voice_clone,
+            name=modelName,
+            file_bytes_list=file_bytes_list,
+            description=voice_ownership.description_for(device_id) if device_id else None,
         )
+        if device_id:
+            voice_ownership.remember(voice_id, device_id)
         return {
             "voiceId": voice_id,
             "modelName": modelName,
@@ -82,6 +91,7 @@ async def create_voice_clone(
 
 @router.delete("/{voiceId}", response_model=VoiceDeleteResponse)
 async def delete_voice(
+    request: Request,
     voiceId: str = Path(..., description="삭제할 음성 모델 ID"),
 ):
     """
@@ -92,13 +102,22 @@ async def delete_voice(
     DELETE /api/v1/voice/{voiceId}
     """
     try:
+        await voice_ownership.require_owner(voiceId, get_device_id(request))
         result = await voice_service.delete_voice(voiceId)
+        voice_ownership.forget(voiceId)
         status = result.get("status", "ok")
         return VoiceDeleteResponse(status=status)
     
     except HTTPException:
         # voice_service에서 발생한 HTTPException은 그대로 전달
         raise
+
+    except VoiceNotFoundError:
+        voice_ownership.forget(voiceId)
+        raise HTTPException(status_code=404, detail="음성 클론 모델을 찾을 수 없습니다")
+
+    except VoiceLookupError:
+        raise HTTPException(status_code=502, detail="음성 모델 정보를 확인하지 못했습니다")
     
     except Exception as e:
         logger.error("delete_voice failed: %s", type(e).__name__)
