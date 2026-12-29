@@ -15,14 +15,12 @@ from clients.deepgram_client import DeepgramStreamingClient
 from schemas.stt_schema import StreamEvent, TranscribeDoneResponse
 from schemas.crisis_schema import ComprehensionCheckRequest
 from services.crisis_service import CrisisService
+from services.korean_spacing import KoreanSpacing
 from core.settings import settings
-
-
-from pykospacing import Spacing
 
 logger = logging.getLogger(__name__)
 
-spacing = Spacing()
+spacing = KoreanSpacing()
 crisis_service = CrisisService()
 
 

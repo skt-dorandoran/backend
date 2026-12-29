@@ -1,5 +1,5 @@
 # 직접 사용하는 라이브러리 목록. 바꾼 뒤에는 requirements.txt를 다시 만든다.
-# uv pip compile requirements.in --upgrade --universal --python-version 3.14 --no-header --no-annotate -o requirements.txt
+# uv pip compile requirements.in --upgrade --universal --python-version 3.15 --no-header --no-annotate -o requirements.txt
 fastapi
 uvicorn
 websockets
@@ -14,9 +14,4 @@ openai
 elevenlabs
 
 # 한국어 띄어쓰기 보정
-# PyKoSpacing이 쓰는 pkg_resources가 setuptools 82에서 제거되어 81까지만 사용한다.
-pykospacing @ https://github.com/haven-jeon/PyKoSpacing/archive/b32a889cbd10b006d2f4aba118f0cd5b677e2979.tar.gz
-tensorflow
-# TensorFlow 2.22.1은 NumPy 2.6에서 import에 실패한다.
-numpy<2.6
-setuptools<82
+numpy
