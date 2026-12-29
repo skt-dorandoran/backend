@@ -11,8 +11,8 @@
 | 실시간 음성 인식 | WebSocket으로 받은 음성을 자막으로 변환하고 한국어 띄어쓰기를 보정 | Deepgram Nova-3, PyKoSpacing |
 | 침묵 감지 | 지정한 시간 동안 말이 없으면 알림 | 자체 구현 |
 | 이해 실패 감지 | "다시 말해주세요" 같은 표현이 2회 쌓이면 AI 교정 전환 신호 전송 | 자체 구현 |
-| 답변 추천 | 대화 맥락에 맞는 답변 2개를 스트리밍으로 생성 | OpenAI GPT-4o |
-| 발화 교정 | 잘못 인식된 발음을 문맥에 맞는 문장으로 복원 | OpenAI GPT-4o |
+| 답변 추천 | 대화 맥락에 맞는 답변 2개를 스트리밍으로 생성 | OpenAI GPT-6 Luna |
+| 발화 교정 | 잘못 인식된 발음을 문맥에 맞는 문장으로 복원 | OpenAI GPT-6 Luna |
 | 음성 클론 | 음성 샘플로 사용자 목소리 모델 생성, 삭제 | ElevenLabs |
 | 음성 합성 | 클론한 목소리로 텍스트를 읽은 WAV 생성 | ElevenLabs Multilingual v2 |
 
@@ -148,7 +148,7 @@ python -m unittest discover -s tests
 | `DEEPGRAM_LANGUAGE` | `ko` | 인식할 언어 |
 | `DEEPGRAM_ENDPOINTING_MS` | `300` | 문장이 끝났다고 판단하는 침묵 시간 (ms) |
 | `OPENAI_API_KEY` | 없음 | **비밀 값.** 답변 추천, 발화 교정에 필요 |
-| `OPENAI_MODEL` | `gpt-4o` | 텍스트 생성 모델 |
+| `OPENAI_MODEL` | `gpt-6-luna` | 텍스트 생성 모델. Structured Outputs를 지원해야 하고, 추론 모델이면 `reasoning_effort`의 `none`도 지원해야 합니다. |
 | `ELEVENLABS_API_KEY` | 없음 | **비밀 값.** 음성 클론, 음성 합성에 필요 |
 | `ELEVENLABS_TTS_MODEL_ID` | `eleven_multilingual_v2` | 음성 합성 모델 |
 | `ELEVENLABS_BASE_URL` | `https://api.elevenlabs.io` | ElevenLabs API 주소 |
@@ -176,7 +176,9 @@ openssl rand -hex 6    # AUTH_ACCESS_CODES (사용자나 그룹마다 하나씩 
 `develop` 브랜치에 푸시하면 [GitHub Actions](.github/workflows/deploy-api.yml)가 서버에 접속해 이미지를 새로 빌드하고 컨테이너를 교체합니다. 배포에서는 `.env` 대신 저장소의 Actions Secrets와 Variables를 사용합니다.
 
 - Secrets: `SERVER_HOST`, `SERVER_USERNAME`, `SERVER_KEY`, `AUTH_SECRET`, `AUTH_ACCESS_CODES`, `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`
-- Variables: `APP_DIR`, `TARGET_BRANCH`, `REPO_URL`, `CONTAINER_NAME`, `IMAGE_NAME`, `CONTEXT_DIR`, `DEEPGRAM_MODEL`, `DEEPGRAM_LANGUAGE`, `DEEPGRAM_ENDPOINTING_MS`, `ELEVENLABS_TTS_MODEL_ID`, `ELEVENLABS_BASE_URL`
+- Variables: `APP_DIR`, `TARGET_BRANCH`, `REPO_URL`, `CONTAINER_NAME`, `IMAGE_NAME`, `CONTEXT_DIR`, `DEEPGRAM_MODEL`, `DEEPGRAM_LANGUAGE`, `DEEPGRAM_ENDPOINTING_MS`, `OPENAI_MODEL`, `ELEVENLABS_TTS_MODEL_ID`, `ELEVENLABS_BASE_URL`
+
+Variables 중 모델과 언어, 시간, 주소 항목은 등록하지 않으면 코드 기본값을 씁니다. 답변 추천과 발화 교정에 쓰는 모델을 바꾸려면 `OPENAI_MODEL`을 등록하고 다시 배포합니다.
 
 여기에 없는 환경변수는 배포에 전달되지 않아 기본값으로 동작합니다.
 

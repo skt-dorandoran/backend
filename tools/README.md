@@ -144,6 +144,18 @@ async def get_test_page():
 ## 스트리밍 테스트
 아래 테스트는 OpenAI API를 요구합니다.
 
+### test_openai_model.py
+답변 추천, 답변 추천 스트리밍, 발화 교정을 실제 OpenAI API로 호출해 성공 여부, 응답 형식, 지연, 토큰 사용량을 확인합니다. 서버를 띄울 필요는 없습니다.
+
+`OPENAI_API_KEY`를 환경변수나 `.env`에 넣고 실행합니다. **실제 요금이 발생합니다.** (기본 실행은 6회 호출) 서버 라이브러리를 모두 설치하지 않았다면 아래 두 개만 있어도 됩니다.
+```
+pip install openai==3.76.1 pydantic-settings==2.16.4
+python tools/test_openai_model.py
+```
+- 파라미터
+    - `--model`: 시험할 모델 (기본 `gpt-6-luna`)
+    - `--count`: 기능별 호출 횟수, 1~5 (기본 2)
+
 ### index-2.html
 간이적인 프론트엔드로 로컬에서 사용자가 문장을 입력하여 openai의 응답 결과와 응답 시간을 확인합니다. 화면의 accessToken 칸에 [토큰](#인증)을 붙여 넣습니다.
 
