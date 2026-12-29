@@ -1,11 +1,12 @@
 from fastapi import APIRouter, UploadFile, File, Query, WebSocket
 
+from core.auth import docs_auth
 from services.stt_service import transcribe_file_sse, stream_transcribe_ws
 
 router = APIRouter(prefix="/api/v1/speech", tags=["speech"])
 
 
-@router.post("/transcribe")
+@router.post("/transcribe", dependencies=docs_auth)
 async def transcribe(
     file: UploadFile = File(...),
     language: str | None = Query(default=None),
