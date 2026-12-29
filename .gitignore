@@ -209,15 +209,15 @@ __marimo__/
 # Docker 
 
 # Test Files
-.wav
-.mp3
-.m4a
-.flac
+*.wav
+*.mp3
+*.m4a
+*.flac
 uploads/
 uploads/*
 uploads/voice_samples/
 response_audio.wav
-.jsonl
+*.jsonl
 tools/latency_raw_static.jsonl
 tools/latency_raw_streaming.jsonl
 tools/latency_test_static.ipynb
