@@ -1,0 +1,31 @@
+name: check-scripts
+
+on:
+  pull_request:
+    branches: [ "develop" ]
+    paths:
+      - "deploy/**"
+      - "turn/**"
+      - ".github/workflows/check-scripts.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: shellcheck deploy/*.sh turn/*.sh
+
+      - name: Deploy command filter
+        run: deploy/test-command.sh
+
+      - name: TURN ports match
+        run: |
+          range="$(sed -n 's/^min-port=//p' turn/turnserver.conf)-$(sed -n 's/^max-port=//p' turn/turnserver.conf)"
+          grep -qF -- "-p 0.0.0.0:$range:$range/udp" deploy/tmate-deploy.sh

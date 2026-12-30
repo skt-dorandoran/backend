@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# T.mate API 배포 스크립트. 운영 서버의 ~/Desktop/docker/tmate/에 두고 실행한다.
+# T.mate 배포 스크립트. 운영 서버의 ~/Desktop/docker/tmate/에 두고 실행한다.
 # 사용법과 설치 방법: service-setting/04_github-actions.md
 #
-#   tmate-deploy.sh ssh        GitHub Actions의 SSH 키가 실행하는 유일한 명령 (authorized_keys에 지정)
-#   tmate-deploy.sh status     현재 버전과 상태 확인
-#   tmate-deploy.sh rollback   직전 버전으로 되돌리기
+#   tmate-deploy.sh ssh                 GitHub Actions의 SSH 키가 실행하는 유일한 명령 (authorized_keys에 지정)
+#   tmate-deploy.sh status              서비스별 현재 버전과 상태 확인
+#   tmate-deploy.sh rollback <서비스>   직전 버전으로 되돌리기
 #
-# SSH로는 "deploy <커밋 SHA>-<실행 번호>-<시도 횟수>" 하나만 받는다.
+# 서비스: api, signaling, turn. 서로 따로 배포하며 다른 서비스의 컨테이너는 건드리지 않는다.
+# SSH로는 "deploy <서비스> <커밋 SHA>-<실행 번호>-<시도 횟수>" 하나만 받는다.
 # 표준 입력: 환경변수(이름=값) 여러 줄, "---" 한 줄, docker save | gzip 결과
 
 set -Eeuo pipefail
@@ -14,26 +15,58 @@ umask 077
 export LC_ALL=C PATH=/usr/local/bin:/usr/bin:/bin
 
 BASE_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-# 시험할 때만 다른 이름을 준다. SSH 접속에서는 환경변수를 넘길 수 없다.
-NAME="${TMATE_NAME:-tmate-api}"
-NETWORK="${TMATE_NETWORK:-rigizer}"
 # 이 컨테이너가 보낸 X-Forwarded-For만 믿는다. IP가 바뀌어도 이름으로 찾는다.
 PROXY="${TMATE_PROXY:-npm}"
-IMAGE="$NAME"
-NEXT="$NAME-next"
-OLD="$NAME-old"
-ENV_FILE="$BASE_DIR/.env"
-STATE_DIR="$BASE_DIR/state"
+SERVICES=(api signaling turn)
 
 TAG_PATTERN='^[0-9a-f]{40}-[0-9]{1,20}-[0-9]{1,4}$'
+COMMAND_PATTERN="^deploy (api|signaling|turn) (${TAG_PATTERN:1:-1})$"
 MAX_IMAGE_BYTES=$((1024 * 1024 * 1024))
 MIN_FREE_KB=$((3 * 1024 * 1024))
 HEALTH_TIMEOUT="${TMATE_HEALTH_TIMEOUT:-120}"
 # 프록시가 이전 컨테이너의 주소를 기억하는 시간(10초)보다 길게 둔다.
 DRAIN_SECONDS=12
 
-REQUIRED_KEYS=(AUTH_SECRET AUTH_ACCESS_CODES DEEPGRAM_API_KEY OPENAI_API_KEY ELEVENLABS_API_KEY)
-OPTIONAL_KEYS=(DEEPGRAM_MODEL DEEPGRAM_LANGUAGE DEEPGRAM_ENDPOINTING_MS OPENAI_MODEL ELEVENLABS_TTS_MODEL_ID ELEVENLABS_BASE_URL)
+# 서비스마다 다른 값. 컨테이너 실행 옵션은 여기서만 정하고 SSH로는 받지 않는다.
+# 시험할 때만 TMATE_*로 다른 이름을 준다. SSH 접속에서는 환경변수를 넘길 수 없다.
+configure() {
+  NAME="${TMATE_NAME:-tmate}-$1"
+  NETWORK="${TMATE_NETWORK:-rigizer}"
+  STATE_DIR="$BASE_DIR/state/$1"
+  ENV_FILE="$BASE_DIR/$1.env"
+  # overlap: 새 컨테이너가 준비된 뒤 전환한다. replace: 호스트 포트를 쓰므로 이전 컨테이너를 먼저 멈춘다.
+  SWITCH=overlap
+  OPTIONAL_KEYS=()
+  case "$1" in
+    api)
+      STATE_DIR="$BASE_DIR/state"
+      ENV_FILE="$BASE_DIR/.env"
+      REQUIRED_KEYS=(AUTH_SECRET AUTH_ACCESS_CODES DEEPGRAM_API_KEY OPENAI_API_KEY ELEVENLABS_API_KEY)
+      OPTIONAL_KEYS=(DEEPGRAM_MODEL DEEPGRAM_LANGUAGE DEEPGRAM_ENDPOINTING_MS OPENAI_MODEL ELEVENLABS_TTS_MODEL_ID
+        ELEVENLABS_BASE_URL TURN_HOST TURN_SECRET)
+      RUN_OPTIONS=(--memory 512m --memory-swap 512m --cpus 1.5 --pids-limit 200
+        -e ENV=production -e TRUSTED_PROXY_HOST="$PROXY")
+      ;;
+    signaling)
+      REQUIRED_KEYS=(AUTH_SECRET)
+      RUN_OPTIONS=(--memory 192m --memory-swap 192m --cpus 0.5 --pids-limit 50 --read-only)
+      ;;
+    turn)
+      # 다른 컨테이너와 통신하지 못하도록 전용 네트워크를 쓴다.
+      NETWORK="${TMATE_NETWORK:-tmate-turn}"
+      SWITCH=replace
+      REQUIRED_KEYS=(TURN_HOST TURN_SECRET)
+      # 포트는 turn/turnserver.conf, 공유기의 포트 전달과 같아야 한다.
+      RUN_OPTIONS=(--memory 128m --memory-swap 128m --cpus 1 --pids-limit 50
+        --read-only --tmpfs /tmp:size=8m --tmpfs /var/lib/coturn:size=1m
+        -p 0.0.0.0:3478:3478/udp -p 0.0.0.0:3478:3478/tcp -p 0.0.0.0:31600-31649:31600-31649/udp)
+      ;;
+    *) die "없는 서비스입니다" ;;
+  esac
+  IMAGE="$NAME"
+  NEXT="$NAME-next"
+  OLD="$NAME-old"
+}
 
 WORK=""
 TAG=""
@@ -157,17 +190,18 @@ PY
 start_next() {
   local tag=$1 env_file=$2
   if exists "$NEXT"; then docker rm -f "$NEXT" >/dev/null; fi
+  if [ "$NETWORK" = tmate-turn ] && ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
+    docker network create "$NETWORK" >/dev/null
+  fi
   # 헬스체크를 통과한 뒤에 재시작 정책을 켠다.
   docker run -d --name "$NEXT" \
     --pull never \
     --network "$NETWORK" \
     --restart no \
-    --memory 512m --memory-swap 512m --cpus 1.5 --pids-limit 200 \
     --cap-drop ALL --security-opt no-new-privileges \
     --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
     --env-file "$env_file" \
-    -e ENV=production \
-    -e TRUSTED_PROXY_HOST="$PROXY" \
+    "${RUN_OPTIONS[@]}" \
     "$IMAGE:$tag" >/dev/null
 }
 
@@ -184,13 +218,19 @@ wait_healthy() {
   echo "Error: 헬스체크 실패 (${state:-없음})" >&2 || true
   # 로그는 서버에만 남긴다. Actions 로그는 누구나 볼 수 있다.
   docker logs --tail 200 "$name" >"$STATE_DIR/last-failure.log" 2>&1 || true
-  echo "컨테이너 로그: 서버의 state/last-failure.log" >&2 || true
+  echo "컨테이너 로그: 서버의 ${STATE_DIR#"$BASE_DIR/"}/last-failure.log" >&2 || true
   return 1
 }
 
-# 새 버전이 정상일 때만 이름을 바꿔 연결을 넘긴다. 그 전까지 이전 버전이 계속 응답한다.
+# 새 버전이 정상일 때만 이름을 바꿔 연결을 넘긴다. 실패하면 on_exit가 이전 버전을 되돌린다.
 switch() {
   local tag=$1 env_file=$2 previous=""
+  previous="$(image_of "$NAME")"
+  if [ "$SWITCH" = replace ] && exists "$NAME"; then
+    log "이전 버전 멈춤"
+    docker rename "$NAME" "$OLD"
+    docker stop -t 10 "$OLD" >/dev/null
+  fi
   log "새 버전 실행"
   start_next "$tag" "$env_file"
   wait_healthy "$NEXT" || die "새 버전을 띄우지 못해 이전 버전을 유지합니다"
@@ -198,13 +238,12 @@ switch() {
   trap '' HUP INT TERM
   log "연결 전환"
   if exists "$NAME"; then
-    previous="$(image_of "$NAME")"
     docker rename "$NAME" "$OLD"
   fi
   docker rename "$NEXT" "$NAME"
   docker update --restart unless-stopped "$NAME" >/dev/null
   if exists "$OLD"; then
-    sleep "$DRAIN_SECONDS"
+    if [ "$SWITCH" = overlap ]; then sleep "$DRAIN_SECONDS"; fi
     [ "$(health "$NAME")" = "running healthy" ] || die "전환 직후 새 버전이 멈췄습니다"
     docker stop -t 20 "$OLD" >/dev/null
     docker rm "$OLD" >/dev/null
@@ -259,20 +298,30 @@ rollback() {
 }
 
 status() {
-  echo "현재: $(image_of "$NAME") ($(health "$NAME"))"
-  echo "직전: $(cat "$STATE_DIR/previous" 2>/dev/null || echo 없음)"
+  local service
+  for service in "${SERVICES[@]}"; do
+    configure "$service"
+    echo "[$service]"
+    echo "현재: $(image_of "$NAME") ($(health "$NAME"))"
+    echo "직전: $(cat "$STATE_DIR/previous" 2>/dev/null || echo 없음)"
+  done
 }
 
 main() {
   case "${1:-}" in
     ssh)
-      local command="${SSH_ORIGINAL_COMMAND:-}"
-      [[ "$command" == "deploy "* && "${command#deploy }" =~ $TAG_PATTERN ]] || die "허용하지 않는 명령입니다"
-      deploy "${command#deploy }"
+      [[ "${SSH_ORIGINAL_COMMAND:-}" =~ $COMMAND_PATTERN ]] || die "허용하지 않는 명령입니다"
+      local service="${BASH_REMATCH[1]}" tag="${BASH_REMATCH[2]}"
+      configure "$service"
+      deploy "$tag"
       ;;
-    rollback) rollback ;;
+    rollback)
+      contains "${2:-}" "${SERVICES[@]}" || die "사용법: $(basename "$0") rollback <${SERVICES[*]}>"
+      configure "$2"
+      rollback
+      ;;
     status) status ;;
-    *) die "사용법: $(basename "$0") status|rollback" ;;
+    *) die "사용법: $(basename "$0") status | rollback <서비스>" ;;
   esac
 }
 
