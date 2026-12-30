@@ -25,6 +25,24 @@ Docker Compose 기반 Nginx Proxy Manager를 이용한 리버스 프록시 및 H
   ```
 - 확인: `https://tmate.rigizer.duckdns.org/`에서 문구가 나오면 정상
 
+## 현재 운영 서버에 시그널링 주소 등록
+API와 같은 방법으로 하나 더 추가합니다. 기존 API 항목의 `Custom locations`로 합치지 않습니다. 이 방식은 시그널링 컨테이너의 IP가 배포로 바뀌어도 이전 IP로 연결하고, 컨테이너가 없으면 Nginx 설정 전체가 오류가 납니다.
+
+- Details 탭
+  - Domain Names: `tmate-ws.rigizer.duckdns.org`
+  - Scheme: `http`
+  - Forward Hostname / IP: `tmate-signaling`
+  - Forward Port: `8080`
+  - Websockets Support: `활성화`
+  - Block Common Exploits: `비활성화`
+- SSL 탭
+  - SSL Certificate: `*.rigizer.duckdns.org`
+  - Force SSL, HTTP/2 Support: `활성화`
+- Advanced 탭: 비워 둠 (서버가 30초마다 신호를 보내 연결이 유지됨)
+- 확인: `https://tmate-ws.rigizer.duckdns.org/health`에서 `ok`가 나오면 정상
+
+TURN 서버는 HTTP가 아니므로 등록하지 않습니다. 공유기에서 포트를 엽니다. ([TURN 서버 문서](05_turn.md))
+
 아래는 Nginx Proxy Manager를 처음 설치할 때의 기록입니다. `dorandoran.dev`는 종료한 이전 서버의 주소입니다.
 
 ## docker-compose를 이용한 npm 설치
