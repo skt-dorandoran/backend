@@ -15,6 +15,7 @@
 | 발화 교정 | 잘못 인식된 발음을 문맥에 맞는 문장으로 복원 | OpenAI GPT-6 Luna |
 | 음성 클론 | 음성 샘플로 사용자 목소리 모델 생성, 삭제 | ElevenLabs |
 | 음성 합성 | 클론한 목소리로 텍스트를 읽은 WAV 생성 | ElevenLabs Multilingual v2 |
+| 1:1 통화 연결 | 앱끼리 통화를 맺는 시그널링 서버와, 직접 연결되지 않을 때 음성을 중계하는 TURN 서버 | ws, coturn |
 
 ## 구성
 
@@ -22,7 +23,9 @@
 Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 저장소)
                                                         ├─ Deepgram    음성 인식
                                                         ├─ OpenAI      답변 추천, 발화 교정
-                                                        └─ ElevenLabs  음성 클론, 음성 합성
+            │                    │                      └─ ElevenLabs  음성 클론, 음성 합성
+            │                    └──> signaling (통화 연결)
+            └── UDP / TCP 3478 ──> turn (STUN, 음성 중계)
 ```
 
 | 경로 | 내용 |
@@ -34,8 +37,10 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | `services/` | 기능 구현 |
 | `clients/` | Deepgram 연결 |
 | `docs/` | [실시간 음성 인식 WebSocket 문서](docs/websocket.md) |
+| `signaling/` | [통화 시그널링 서버](signaling/README.md) (Node.js) |
+| `turn/` | TURN, STUN 서버 설정과 시험 (coturn) |
 | `scripts/` | 띄어쓰기 모델 다운로드 |
-| `tests/` | 인증, 클라이언트 IP, API 문서, 띄어쓰기 자동 테스트 |
+| `tests/` | 인증, 클라이언트 IP, TURN 계정, API 문서, 띄어쓰기 자동 테스트 |
 | `deploy/` | 운영 서버의 배포 스크립트 |
 | `tools/` | [로컬 테스트 스크립트](tools/README.md) |
 | `service-setting/` | 서버 구축 문서 |
@@ -59,6 +64,7 @@ HTTP API의 요청, 응답, 오류 형식은 서버 실행 후 아래 주소에�
 | POST | `/api/v1/auth/refresh` | 토큰 갱신 |
 | WS | `/api/v1/speech/transcribe/ws` | 실시간 음성 인식, 침묵 감지, 이해 실패 감지 |
 | POST | `/api/v1/speech/transcribe` | 음성 파일 인식 (SSE 응답, 개발용) |
+| GET | `/api/v1/call/ice-servers` | 통화용 STUN, TURN 서버와 1시간짜리 TURN 계정 발급 |
 | POST | `/api/v1/ai/generate-response` | 답변 추천 (JSON을 나눠서 전송) |
 | POST | `/api/v1/ai/generate-response-static` | 답변 추천 (한 번에 응답) |
 | POST | `/api/v1/ai/correct-speech` | 발화 교정 |
@@ -169,6 +175,8 @@ python -m unittest discover -s tests
 | `ELEVENLABS_API_KEY` | 없음 | **비밀 값.** 음성 클론, 음성 합성에 필요 |
 | `ELEVENLABS_TTS_MODEL_ID` | `eleven_multilingual_v2` | 음성 합성 모델 |
 | `ELEVENLABS_BASE_URL` | `https://api.elevenlabs.io` | ElevenLabs API 주소 |
+| `TURN_HOST` | 없음 | TURN 서버의 도메인. 비우면 앱에 빈 ICE 서버 목록을 반환 |
+| `TURN_SECRET` | 없음 | **비밀 값.** TURN 단기 계정을 만드는 키 (32자 이상). TURN 서버와 같은 값 사용 |
 | `NPM_DB_PASSWORD`<br>`NPM_DB_ROOT_PASSWORD` | `docker-compose-static.yml` 참고 | **비밀 값.** 운영 서버의 Nginx Proxy Manager DB 비밀번호. DB를 처음 만들 때만 적용 |
 
 ### 인증 값 생성
@@ -176,6 +184,7 @@ python -m unittest discover -s tests
 ```bash
 openssl rand -hex 32   # AUTH_SECRET
 openssl rand -hex 6    # AUTH_ACCESS_CODES (사용자나 그룹마다 하나씩 만들어 쉼표로 연결)
+openssl rand -hex 32   # TURN_SECRET
 ```
 
 로컬과 운영 서버에는 서로 다른 값을 사용하세요.
@@ -190,7 +199,7 @@ openssl rand -hex 6    # AUTH_ACCESS_CODES (사용자나 그룹마다 하나씩 
 
 ## 배포
 
-`develop` 브랜치에 푸시하면 [GitHub Actions](.github/workflows/deploy-api.yml)가 운영 서버(라즈베리파이)에 자동으로 배포합니다. 서버에서는 빌드하지 않습니다.
+`develop` 브랜치에 푸시하면 GitHub Actions가 바뀐 서비스(API, 시그널링, TURN)만 운영 서버(라즈베리파이)에 자동으로 배포합니다. 서버에서는 빌드하지 않습니다.
 
 ```
 GitHub Actions (ARM64) ── 이미지 빌드, 테스트 ──SSH──> 운영 서버: 새 컨테이너 실행 → 헬스체크 → 전환
@@ -199,7 +208,7 @@ GitHub Actions (ARM64) ── 이미지 빌드, 테스트 ──SSH──> 운�
 - PR에서는 빌드와 테스트만 실행
 - 새 컨테이너가 헬스체크를 통과해야 전환. 실패하면 이전 버전을 그대로 유지하고 Actions는 실패로 표시
 - 이미지는 커밋 SHA로 구분하고 현재와 직전 버전만 보관
-- 전환할 때 진행 중이던 실시간 음성 인식 연결은 끊기므로 통화가 없을 때 배포
+- 전환할 때 그 서비스의 연결은 끊기므로 통화가 없을 때 배포. API는 실시간 음성 인식, 시그널링은 진행 중인 통화, TURN은 중계 중인 통화가 끊김
 
 운영 환경변수는 저장소의 Secrets와 Variables에서 전달합니다. 등록 방법, 되돌리기, 서버 설치는 [GitHub Actions 문서](service-setting/04_github-actions.md) 참고.
 
@@ -226,7 +235,7 @@ PyKoSpacing 패키지에 필요한 TensorFlow가 Python 3.15를 지원하지 않
 
 | 이름 | 담당 |
 | --- | --- |
-| 한재용 ([rigizer](https://github.com/rigizer)) | 저장소 생성, PR 병합, 1:1 통화용 WebRTC 시그널링과 TURN 서버(`feature/virtual-phonecall` 브랜치) |
+| 한재용 ([rigizer](https://github.com/rigizer)) | 저장소 생성, PR 병합, 1:1 통화용 WebRTC 시그널링과 TURN 서버 |
 | 윤수용 ([Richardyun01](https://github.com/Richardyun01)) | 서버 초기 구성과 배포 자동화, 실시간 음성 인식, 음성 클론과 합성, 답변 추천 스트리밍 |
 | 윤혜린 ([YOOhyerin](https://github.com/YOOhyerin)) | 답변 추천, 발화 교정, 침묵 감지, 이해 실패 감지 |
 

@@ -1,0 +1,96 @@
+name: deploy-turn
+
+on:
+  push:
+    branches: [ "develop" ]
+    paths: &paths
+      - "turn/**"
+      - ".github/workflows/deploy-turn.yml"
+  pull_request:
+    branches: [ "develop" ]
+    paths: *paths
+  # 같은 커밋을 다시 배포할 때 (develop에서만 배포된다)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # 비밀 값을 쓰지 않으므로 포크에서 온 PR도 실행할 수 있다.
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      IMAGE: tmate-turn:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      tag: ${{ steps.save.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE" turn
+
+      # 계정 확인, 중계, 내부망 차단, 공인 IP 변경까지 시험한다.
+      - name: Test
+        run: turn/test.sh "$IMAGE"
+
+      - name: Save image
+        id: save
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
+        run: |
+          docker save "$IMAGE" | gzip > image.tar.gz
+          ls -lh image.tar.gz
+          echo "tag=${IMAGE#*:}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.save.outcome == 'success'
+        with:
+          name: image
+          path: image.tar.gz
+          retention-days: 1
+          compression-level: 0
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # develop 브랜치만 이 환경의 Secret을 쓸 수 있다.
+    environment: production
+    concurrency:
+      group: deploy-turn
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            deploy
+            turn
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+
+      - name: Deploy
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          DEPLOY_TARGET: ${{ secrets.DEPLOY_TARGET }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          TURN_HOST: ${{ vars.TURN_HOST }}
+          TURN_SECRET: ${{ secrets.TURN_SECRET }}
+        run: deploy/send-image.sh turn "$TAG" image.tar.gz TURN_HOST TURN_SECRET
+
+      # 외부에서 중계까지 되는지 확인한다. 공유기에서 포트를 열기 전에는 경고만 남는다.
+      - name: Check public address
+        env:
+          TURN_HOST: ${{ vars.TURN_HOST }}
+          TURN_SECRET: ${{ secrets.TURN_SECRET }}
+        run: |
+          PUBLIC_IP="$(dig +short A "$TURN_HOST" | tail -n 1)"
+          export PUBLIC_IP TURN_SERVER="$TURN_HOST"
+          timeout 120 python3 turn/test_turn.py TurnTest.test_rejects_bad_credentials TurnTest.test_relays_between_two_clients \
+            || echo "::warning::외부에서 TURN 서버를 쓸 수 없습니다. 공유기의 포트 전달을 확인하세요."

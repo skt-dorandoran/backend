@@ -1,0 +1,114 @@
+name: deploy-signaling
+
+on:
+  push:
+    branches: [ "develop" ]
+    paths: &paths
+      - "signaling/**"
+      - ".github/workflows/deploy-signaling.yml"
+  pull_request:
+    branches: [ "develop" ]
+    paths: *paths
+  # 같은 커밋을 다시 배포할 때 (develop에서만 배포된다)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # 비밀 값을 쓰지 않으므로 포크에서 온 PR도 실행할 수 있다.
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      IMAGE: tmate-signaling:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      tag: ${{ steps.save.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE" signaling
+
+      # 배포할 이미지 안에서 실행한다.
+      - name: Test
+        run: docker run --rm "$IMAGE" node --test
+
+      - name: Smoke test
+        run: |
+          docker run -d --name smoke --memory 192m --read-only --cap-drop ALL \
+            -e AUTH_SECRET="$(openssl rand -hex 32)" "$IMAGE"
+          for _ in $(seq 30); do
+            state="$(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' smoke)"
+            [ "$state" = "running starting" ] || break
+            sleep 2
+          done
+          echo "$state"
+          [ "$state" = "running healthy" ] || { docker logs smoke; exit 1; }
+          docker rm -f smoke
+
+      - name: Save image
+        id: save
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
+        run: |
+          docker save "$IMAGE" | gzip > image.tar.gz
+          ls -lh image.tar.gz
+          echo "tag=${IMAGE#*:}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.save.outcome == 'success'
+        with:
+          name: image
+          path: image.tar.gz
+          retention-days: 1
+          compression-level: 0
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # develop 브랜치만 이 환경의 Secret을 쓸 수 있다.
+    environment: production
+    concurrency:
+      group: deploy-signaling
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            deploy
+            signaling
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+
+      - name: Deploy
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          DEPLOY_TARGET: ${{ secrets.DEPLOY_TARGET }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+        run: deploy/send-image.sh signaling "$TAG" image.tar.gz AUTH_SECRET
+
+      # 새 버전의 상태는 서버가 이미 확인했다. 프록시 문제는 배포 실패가 아니므로 경고만 남긴다.
+      - name: Check public address
+        env:
+          URL: https://tmate-ws.rigizer.duckdns.org
+        run: |
+          if ! curl -fsS --retry 3 --retry-all-errors --retry-delay 5 --max-time 15 "$URL/health"; then
+            echo "::warning::$URL 에 연결할 수 없습니다. Nginx Proxy Manager 설정을 확인하세요."
+            exit 0
+          fi
+          echo
+          # 토큰이 없으면 거절해야 한다.
+          code="$(curl -sS -o /dev/null -w '%{http_code}' --http1.1 --max-time 15 \
+            -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+            -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$URL/")"
+          echo "인증 없는 연결: $code"
+          [ "$code" = 401 ]
