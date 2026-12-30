@@ -2,9 +2,7 @@
 
 청각장애인을 위한 AI 통화 앱 **T.mate**의 백엔드 API 서버입니다. (SKT FLY AI 8기 도란도란 1팀)
 
-상대방의 말을 실시간 자막으로 바꾸고, 답변을 추천하고, 사용자의 목소리를 복제한 음성으로 대신 말해 줍니다. Android 앱이 이 서버를 거쳐 Deepgram, OpenAI, ElevenLabs를 사용합니다.
-
-[기능 시연 영상](https://www.youtube.com/watch?v=IDYq5XzOaw8)에 나오는 실시간 자막, 추천 답변, 침묵과 이해 실패 감지, 발화 교정, 음성 클론을 이 서버가 처리합니다.
+실시간 자막, 추천 답변, 침묵과 이해 실패 감지, 발화 교정, 음성 클론을 처리합니다. Android 앱은 이 서버를 거쳐 Deepgram, OpenAI, ElevenLabs를 사용합니다. 동작 화면은 [기능 시연 영상](https://www.youtube.com/watch?v=IDYq5XzOaw8) 참고.
 
 ## 기능
 
@@ -41,17 +39,17 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | `tools/` | [로컬 테스트 스크립트](tools/README.md) |
 | `service-setting/` | 서버 구축 문서 |
 
-데이터베이스는 없습니다. 통화별 이해 실패 횟수와 호출 횟수 제한 기록은 메모리에만 두므로 서버를 재시작하면 초기화됩니다.
+데이터베이스는 없습니다. 통화별 이해 실패 횟수와 호출 횟수 기록은 메모리에만 있어서 서버를 재시작하면 초기화됩니다.
 
 ## API
 
-서버를 띄운 뒤 아래 주소에서 HTTP API의 요청, 응답, 오류 형식을 볼 수 있습니다. Swagger UI에서는 오른쪽 위 **Authorize**에 토큰을 넣고 바로 시험할 수 있습니다.
+HTTP API의 요청, 응답, 오류 형식은 서버 실행 후 아래 주소에서 확인할 수 있습니다.
 
-- Swagger UI: `http://localhost:8000/docs`
+- Swagger UI: `http://localhost:8000/docs` (오른쪽 위 **Authorize**에 토큰을 넣으면 바로 테스트 가능)
 - ReDoc: `http://localhost:8000/redoc`
 - OpenAPI 스펙: `http://localhost:8000/openapi.json`
 
-로컬(`ENV=local`)에서만 기본으로 열립니다. 다른 환경에서 열거나 로컬에서 닫으려면 `API_DOCS_ENABLED`를 지정합니다.
+기본은 로컬(`ENV=local`)에서만 열리고, `API_DOCS_ENABLED`로 바꿀 수 있습니다.
 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
@@ -71,15 +69,24 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 
 `/`, API 문서, 등록 API를 뺀 모든 HTTP와 WebSocket 요청에 `Authorization: Bearer <토큰>` 헤더가 필요합니다.
 
-1. 운영자가 접속 코드를 정해 `AUTH_ACCESS_CODES`에 넣고 사용자에게 알려 줍니다.
-2. 앱이 `POST /api/v1/auth/register`에 `{"accessCode": "..."}`를 보내면 토큰을 받습니다. 서버는 등록할 때마다 새 기기 ID를 만들어 토큰에 넣습니다.
-3. 토큰은 90일 동안 유효합니다. 만료되기 전에 `POST /api/v1/auth/refresh`를 부르면 기기 ID가 같은 새 토큰을 받습니다.
+1. 운영자가 접속 코드를 정해 `AUTH_ACCESS_CODES`에 넣고 사용자에게 전달
+2. 앱이 `POST /api/v1/auth/register`에 `{"accessCode": "..."}`를 보내 토큰 발급. 등록할 때마다 새 기기 ID가 토큰에 들어감
+3. 토큰 유효 기간은 90일. 만료 전에 `POST /api/v1/auth/refresh`를 호출하면 같은 기기 ID로 새 토큰 발급
 
-토큰이 없거나 유효하지 않으면 401, 호출 횟수를 넘으면 429와 `Retry-After` 헤더를 반환합니다. WebSocket도 연결 전에 같은 상태 코드로 거부합니다.
+오류 응답
 
-**음성 모델**은 만든 기기만 쓰고 지울 수 있으며, 아니면 403을 반환합니다. 소유자는 ElevenLabs 음성의 `description`에 저장하므로 이 값을 직접 고치면 안 됩니다. 앱을 다시 등록하면 기기 ID가 바뀌어 이전 음성 모델을 쓸 수 없으니 새로 만들어야 합니다. 주인이 없어진 모델은 ElevenLabs에서 직접 지웁니다.
+- 401: 토큰이 없거나 유효하지 않음 (WebSocket도 연결 전에 거부)
+- 429: 호출 횟수 초과, `Retry-After` 헤더 포함 (WebSocket도 연결 전에 거부)
+- 403: 다른 기기가 만든 음성 모델을 사용하거나 삭제하려는 경우
 
-**호출 횟수 제한**은 아래와 같습니다. 짧은 시간에 몰아서 써도 되고, 쓴 만큼 시간이 지나면서 다시 채워집니다.
+**음성 모델**
+
+- 만든 기기에서만 사용, 삭제 가능
+- 소유자를 ElevenLabs 음성의 `description`에 저장하므로 직접 수정 금지
+- 앱을 다시 등록하면 기기 ID가 바뀌어 음성 모델을 새로 만들어야 함
+- 주인이 없어진 모델은 ElevenLabs에서 직접 삭제
+
+**호출 횟수 제한** (한꺼번에 써도 되고, 쓴 만큼 시간이 지나면서 다시 채워짐)
 
 | 대상 | 제한 |
 | --- | --- |
@@ -88,17 +95,20 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | 실시간 음성 인식 연결 | 기기마다 1분에 30회 |
 | 나머지 API | 기기마다 1분에 120회 |
 
-횟수는 서버 프로세스의 메모리에서 셉니다. Uvicorn 워커나 서버를 여러 개로 늘리면 각각 따로 세어 제한이 그만큼 느슨해지므로, 그때는 Redis 같은 공용 저장소로 바꿔야 합니다.
+횟수는 프로세스 메모리에서 셉니다. Uvicorn 워커나 서버를 늘리면 각자 따로 세므로 Redis 같은 공용 저장소로 바꿔야 합니다.
 
-접속 코드를 바꿔도 이미 발급한 토큰은 만료될 때까지 유효합니다. 모든 토큰을 바로 무효로 만들려면 `AUTH_SECRET`을 바꿉니다. 이때 모든 기기가 다시 등록해야 하고 기존 음성 모델은 쓸 수 없게 됩니다.
+접속 코드를 바꿔도 이미 발급한 토큰은 만료될 때까지 유효합니다. 전부 무효로 만들려면 `AUTH_SECRET`을 바꾸면 되는데, 모든 기기가 다시 등록해야 하고 기존 음성 모델도 쓸 수 없게 됩니다.
 
 ### 실시간 음성 인식
 
-WebSocket으로 음성을 보내면 자막, 침묵 감지, 이해 실패 감지 결과를 받습니다. 연결 방법과 메시지 형식은 [WebSocket 문서](docs/websocket.md)에 있습니다.
+연결 방법과 메시지 형식은 [WebSocket 문서](docs/websocket.md) 참고.
 
 ## 구동
 
-먼저 환경변수 파일을 만들고 [인증 값과 API 키](#환경변수)를 채웁니다. 인증 값(`AUTH_SECRET`, `AUTH_ACCESS_CODES`)이 없으면 서버가 뜨지 않습니다. API 키는 비어 있어도 서버가 뜨지만 해당 기능은 오류를 반환합니다.
+먼저 환경변수 파일을 만들고 [인증 값과 API 키](#환경변수)를 채웁니다.
+
+- 인증 값(`AUTH_SECRET`, `AUTH_ACCESS_CODES`)이 없으면 서버가 뜨지 않음
+- API 키는 비어 있어도 서버는 뜨지만 해당 기능에서 오류 발생
 
 ```bash
 cp .env.example .env
@@ -112,11 +122,11 @@ docker compose logs -f
 docker compose down
 ```
 
-`http://localhost:8000`에 접속해 문구가 나오면 정상입니다. 8000번 포트를 이미 쓰고 있다면 `.env`의 `HOST_PORT`를 바꿉니다.
+`http://localhost:8000`에서 문구가 나오면 정상입니다. 8000번 포트를 이미 쓰고 있으면 `.env`의 `HOST_PORT`를 변경하세요.
 
 ### 로컬
 
-Python 3.15가 필요합니다.
+Python 3.15 필요
 
 ```bash
 python3.15 -m venv .venv
@@ -126,9 +136,9 @@ python scripts/download_spacing_model.py
 uvicorn main:app --reload
 ```
 
-`download_spacing_model.py`는 띄어쓰기 모델(약 2.4MB)을 `models/`에 받습니다. 한 번만 실행하면 되고, 모델이 없으면 서버가 뜨지 않습니다. Docker에서는 이미지를 빌드할 때 받습니다.
+`download_spacing_model.py`는 띄어쓰기 모델(약 2.4MB)을 `models/`에 받는 스크립트로, 처음 한 번만 실행하면 됩니다. 모델이 없으면 서버가 뜨지 않습니다. Docker는 이미지 빌드 때 자동으로 받습니다.
 
-자동 테스트는 외부 API와 `.env` 없이 실행할 수 있습니다.
+자동 테스트 (외부 API, `.env` 불필요)
 
 ```bash
 python -m unittest discover -s tests
@@ -136,29 +146,29 @@ python -m unittest discover -s tests
 
 ## 환경변수
 
-`.env`는 저장소에 올리지 않습니다. 비워 둔 항목은 기본값을 사용합니다.
+`.env`는 커밋 금지. 비워 둔 항목은 기본값을 사용합니다.
 
 | 이름 | 기본값 | 설명 |
 | --- | --- | --- |
-| `ENV` | `local` | 비어 있거나 `local`이면 `.env`를 읽습니다. 운영 배포에서는 `production`입니다. |
+| `ENV` | `local` | 비어 있거나 `local`이면 `.env` 사용. 운영 배포는 `production` |
 | `HOST_PORT` | `8000` | Docker Compose로 띄울 때 여는 포트 |
 | `AUTH_SECRET` | 없음 | **비밀 값, 필수.** 토큰 서명 키 (32바이트 이상) |
 | `AUTH_ACCESS_CODES` | 없음 | **비밀 값, 필수.** 앱에 입력할 접속 코드 (12자 이상, 쉼표로 구분) |
-| `AUTH_ENABLED` | `true` | `false`면 인증을 끕니다. `ENV`가 `local`일 때만 끌 수 있습니다. |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | `X-Forwarded-For` 헤더를 믿을 프록시의 IP나 대역 (Uvicorn 설정). 운영 배포에서는 배포 시점에 같은 Docker 네트워크에 있는 컨테이너(Nginx Proxy Manager)의 IP를 자동으로 넣습니다. 그 IP가 바뀌면 모든 사용자가 등록 횟수 제한을 함께 쓰게 되므로 다시 배포합니다. |
+| `AUTH_ENABLED` | `true` | `false`면 인증 해제. `ENV`가 `local`일 때만 가능 |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | `X-Forwarded-For` 헤더를 믿을 프록시의 IP나 대역 (Uvicorn 설정). 운영 배포 때는 같은 Docker 네트워크에 있는 컨테이너(Nginx Proxy Manager)의 IP가 자동으로 들어감. 이 IP가 바뀌면 모든 사용자가 등록 횟수 제한을 함께 쓰게 되므로 재배포 필요 |
 | `API_DOCS_ENABLED` | 로컬 `true`, 그 외 `false` | API 문서 화면을 열지 여부 |
 | `CORS_ALLOW_ORIGINS` | 없음 | 다른 출처의 웹페이지에서 API를 부를 때 허용할 주소 (쉼표로 구분) |
-| `MAX_UPLOAD_MB` | `50` | 업로드 요청 하나의 최대 크기. 파일이 없는 요청은 1MB로 고정입니다. |
+| `MAX_UPLOAD_MB` | `50` | 업로드 요청 하나의 최대 크기. 파일이 없는 요청은 1MB 고정 |
 | `DEEPGRAM_API_KEY` | 없음 | **비밀 값.** 음성 인식에 필요 |
 | `DEEPGRAM_MODEL` | `nova-3` | 음성 인식 모델 |
 | `DEEPGRAM_LANGUAGE` | `ko` | 인식할 언어 |
 | `DEEPGRAM_ENDPOINTING_MS` | `300` | 문장이 끝났다고 판단하는 침묵 시간 (ms) |
 | `OPENAI_API_KEY` | 없음 | **비밀 값.** 답변 추천, 발화 교정에 필요 |
-| `OPENAI_MODEL` | `gpt-6-luna` | 텍스트 생성 모델. Structured Outputs를 지원해야 하고, 추론 모델이면 `reasoning_effort`의 `none`도 지원해야 합니다. |
+| `OPENAI_MODEL` | `gpt-6-luna` | 텍스트 생성 모델. Structured Outputs 지원 필수, 추론 모델이면 `reasoning_effort`의 `none`도 지원 필요 |
 | `ELEVENLABS_API_KEY` | 없음 | **비밀 값.** 음성 클론, 음성 합성에 필요 |
 | `ELEVENLABS_TTS_MODEL_ID` | `eleven_multilingual_v2` | 음성 합성 모델 |
 | `ELEVENLABS_BASE_URL` | `https://api.elevenlabs.io` | ElevenLabs API 주소 |
-| `NPM_DB_PASSWORD`<br>`NPM_DB_ROOT_PASSWORD` | `docker-compose-static.yml` 참고 | **비밀 값.** 운영 서버의 Nginx Proxy Manager DB 비밀번호. DB를 처음 만들 때만 적용됩니다. |
+| `NPM_DB_PASSWORD`<br>`NPM_DB_ROOT_PASSWORD` | `docker-compose-static.yml` 참고 | **비밀 값.** 운영 서버의 Nginx Proxy Manager DB 비밀번호. DB를 처음 만들 때만 적용 |
 
 ### 인증 값 생성
 
@@ -167,28 +177,29 @@ openssl rand -hex 32   # AUTH_SECRET
 openssl rand -hex 6    # AUTH_ACCESS_CODES (사용자나 그룹마다 하나씩 만들어 쉼표로 연결)
 ```
 
-로컬과 운영 서버에는 서로 다른 값을 씁니다.
+로컬과 운영 서버에는 서로 다른 값을 사용하세요.
 
 ### API 키 발급
 
 - **Deepgram**: [콘솔](https://console.deepgram.com)에 로그인 → 프로젝트 선택 → Settings → API Keys → Create a New API Key
 - **OpenAI**: [API 키 페이지](https://platform.openai.com/api-keys)에 로그인 → Create new secret key
-- **ElevenLabs**: [API 키 페이지](https://elevenlabs.io/app/api/api-keys)에 로그인 → 키 생성. 권한을 제한한다면 음성 합성과 음성(Voices) 읽기/쓰기를 허용해야 합니다.
+- **ElevenLabs**: [API 키 페이지](https://elevenlabs.io/app/api/api-keys)에 로그인 → 키 생성 (권한을 제한할 때는 음성 합성, 음성(Voices) 읽기/쓰기 허용)
 
-키는 만들 때 한 번만 전체가 표시되므로 바로 `.env`에 저장합니다.
+키 전체는 만들 때 한 번만 보이니 바로 `.env`에 저장하세요.
 
 ## 배포
 
-`develop` 브랜치에 푸시하면 [GitHub Actions](.github/workflows/deploy-api.yml)가 서버에 접속해 이미지를 새로 빌드하고 컨테이너를 교체합니다. 배포에서는 `.env` 대신 저장소의 Actions Secrets와 Variables를 사용합니다.
+`develop` 브랜치에 푸시하면 [GitHub Actions](.github/workflows/deploy-api.yml)가 서버에서 이미지를 새로 빌드하고 컨테이너를 교체합니다. 이때는 `.env` 대신 저장소의 Actions Secrets와 Variables를 사용합니다.
 
 - Secrets: `SERVER_HOST`, `SERVER_USERNAME`, `SERVER_KEY`, `AUTH_SECRET`, `AUTH_ACCESS_CODES`, `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`
 - Variables: `APP_DIR`, `TARGET_BRANCH`, `REPO_URL`, `CONTAINER_NAME`, `IMAGE_NAME`, `CONTEXT_DIR`, `DEEPGRAM_MODEL`, `DEEPGRAM_LANGUAGE`, `DEEPGRAM_ENDPOINTING_MS`, `OPENAI_MODEL`, `ELEVENLABS_TTS_MODEL_ID`, `ELEVENLABS_BASE_URL`
 
-Variables 중 모델과 언어, 시간, 주소 항목은 등록하지 않으면 코드 기본값을 씁니다. 답변 추천과 발화 교정에 쓰는 모델을 바꾸려면 `OPENAI_MODEL`을 등록하고 다시 배포합니다.
+- Variables 중 모델, 언어, 시간, 주소 항목은 등록하지 않으면 코드 기본값 사용
+- 답변 추천과 발화 교정 모델을 바꿀 때는 `OPENAI_MODEL` 등록 후 재배포
+- 위 목록에 없는 환경변수는 배포에 전달되지 않고 기본값으로 동작
+- **`APP_DIR`은 배포할 때마다 지우고 다시 받으므로** 배포 전용 폴더로 지정
 
-여기에 없는 환경변수는 배포에 전달되지 않아 기본값으로 동작합니다.
-
-새 이미지를 먼저 빌드하고 성공했을 때만 컨테이너를 교체하므로, 서비스가 멈추는 시간은 새 컨테이너가 뜨는 동안뿐입니다. 새 컨테이너가 2분 안에 헬스체크를 통과하지 못하면 이전 컨테이너로 되돌리고 배포를 실패로 끝냅니다. 직전 이미지는 `<IMAGE_NAME>:previous`로 하나만 남깁니다. `APP_DIR`은 배포할 때마다 지우고 다시 받는 폴더이므로 배포 전용으로 지정해야 합니다.
+이미지 빌드가 성공해야 컨테이너를 교체하고, 새 컨테이너가 뜨는 동안에는 서비스가 잠시 멈춥니다. 2분 안에 헬스체크를 통과하지 못하면 이전 컨테이너로 되돌리고 배포는 실패 처리됩니다. 직전 이미지는 `<IMAGE_NAME>:previous`로 하나만 남깁니다.
 
 서버 구축 문서: [AWS Lightsail](service-setting/01_aws-lightsail.md), [Docker](service-setting/02_docker.md), [Nginx Proxy Manager](service-setting/03_nginx-proxy-manager.md)
 
@@ -204,9 +215,9 @@ Variables 중 모델과 언어, 시간, 주소 항목은 등록하지 않으면 
 | AI SDK | openai / elevenlabs | 3.76.1 / 2.86.0 |
 | 띄어쓰기 보정 | NumPy / PyKoSpacing 모델 | 2.6.0 / 0.5 |
 
-직접 쓰는 라이브러리는 `requirements.in`에 적고, `requirements.txt`는 그 파일로 생성합니다. 생성 명령은 `requirements.in` 첫머리에 있습니다.
+라이브러리를 추가하거나 바꿀 때는 `requirements.in`을 수정하고 `requirements.txt`를 다시 생성합니다. 생성 명령은 `requirements.in` 맨 위에 있습니다.
 
-띄어쓰기는 [PyKoSpacing](https://github.com/haven-jeon/PyKoSpacing) 0.5의 모델을 `services/korean_spacing.py`에서 NumPy로 직접 계산합니다. PyKoSpacing 패키지에 필요한 TensorFlow가 Python 3.15를 지원하지 않기 때문입니다. 모델은 GPL-3.0이며 저장소에 넣지 않고, 고정된 커밋의 원본을 받아 SHA-256으로 확인합니다.
+PyKoSpacing 패키지에 필요한 TensorFlow가 Python 3.15를 지원하지 않아, [PyKoSpacing](https://github.com/haven-jeon/PyKoSpacing) 0.5의 모델만 가져와 `services/korean_spacing.py`에서 NumPy로 계산합니다. 모델(GPL-3.0)은 저장소에 넣지 않고, 고정된 커밋의 원본을 받아 SHA-256으로 확인합니다.
 
 ## 역할 분담
 
