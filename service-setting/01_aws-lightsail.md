@@ -1,5 +1,7 @@
 # AWS Lightsail 서버 세팅
 
+> 종료한 이전 서버의 기록입니다. 현재 배포 방법은 [04_github-actions.md](04_github-actions.md)를 참고하세요.
+
 ## 목적
 
 클라우드 기반 Ubuntu 서버 초기 구축 및 운영 환경 준비

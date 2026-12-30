@@ -4,6 +4,29 @@
 
 Docker Compose 기반 Nginx Proxy Manager를 이용한 리버스 프록시 및 HTTPS 운영 환경 구축
 
+## 현재 운영 서버에 API 주소 등록
+이미 실행 중인 Nginx Proxy Manager에 주소만 추가합니다. 와일드카드 인증서(`*.rigizer.duckdns.org`)와 DNS가 준비되어 있어 새로 발급할 것은 없습니다.
+
+- `Hosts` - `Proxy Hosts` - `Add Proxy Host` 버튼 클릭
+- Details 탭
+  - Domain Names: `tmate.rigizer.duckdns.org`
+  - Scheme: `http`
+  - Forward Hostname / IP: `tmate-api` (컨테이너 이름)
+  - Forward Port: `8000`
+  - Websockets Support: `활성화`
+  - Block Common Exploits: `비활성화`
+- SSL 탭
+  - SSL Certificate: `*.rigizer.duckdns.org`
+  - Force SSL, HTTP/2 Support: `활성화`
+- Advanced 탭: 말이 없는 동안 실시간 음성 인식 연결이 끊기지 않도록 시간 제한을 늘림 (기본 90초)
+  ```
+  proxy_read_timeout 3600s;
+  proxy_send_timeout 3600s;
+  ```
+- 확인: `https://tmate.rigizer.duckdns.org/`에서 문구가 나오면 정상
+
+아래는 Nginx Proxy Manager를 처음 설치할 때의 기록입니다. `dorandoran.dev`는 종료한 이전 서버의 주소입니다.
+
 ## docker-compose를 이용한 npm 설치
 - mariadb를 이용하여 npm이 사용할 데이터베이스 구성
 - mariadb가 실행된 후, npm이 실행될 수 있도록 `depends_on` 설정
