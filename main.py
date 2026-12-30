@@ -5,7 +5,7 @@ from core import api_docs
 from core.auth import AuthMiddleware, docs_auth
 from core.body_limit import BodySizeLimitMiddleware
 from core.settings import settings
-from routers import auth_router, stt_router, voice_router, ai_router, crisis_router
+from routers import auth_router, stt_router, voice_router, ai_router, crisis_router, call_router
 
 app = FastAPI(
     title="T.mate API",
@@ -27,6 +27,7 @@ app.include_router(stt_router.router)
 app.include_router(voice_router.router, dependencies=docs_auth)
 app.include_router(ai_router.router, dependencies=docs_auth)
 app.include_router(crisis_router.router, dependencies=docs_auth)
+app.include_router(call_router.router, dependencies=docs_auth)
 
 # 설정값 출력 (디버깅용)
 # print(settings.ENV)

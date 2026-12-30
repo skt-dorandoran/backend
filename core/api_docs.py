@@ -32,6 +32,7 @@ TAGS = [
         ),
         "externalDocs": {"description": "실시간 음성 인식 WebSocket 문서", "url": WEBSOCKET_DOC_URL},
     },
+    {"name": "call", "description": "통화 연결에 쓰는 STUN, TURN 서버"},
     {"name": "ai", "description": "답변 추천, 발화 교정, 음성 합성"},
     {"name": "voice", "description": "음성 클론 생성과 삭제. 음성 모델은 만든 기기만 쓰고 지울 수 있습니다."},
 ]
