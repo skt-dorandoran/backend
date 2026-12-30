@@ -35,7 +35,8 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | `clients/` | Deepgram 연결 |
 | `docs/` | [실시간 음성 인식 WebSocket 문서](docs/websocket.md) |
 | `scripts/` | 띄어쓰기 모델 다운로드 |
-| `tests/` | 인증, API 문서, 띄어쓰기 자동 테스트 |
+| `tests/` | 인증, 클라이언트 IP, API 문서, 띄어쓰기 자동 테스트 |
+| `deploy/` | 운영 서버의 배포 스크립트 |
 | `tools/` | [로컬 테스트 스크립트](tools/README.md) |
 | `service-setting/` | 서버 구축 문서 |
 
@@ -155,7 +156,7 @@ python -m unittest discover -s tests
 | `AUTH_SECRET` | 없음 | **비밀 값, 필수.** 토큰 서명 키 (32바이트 이상) |
 | `AUTH_ACCESS_CODES` | 없음 | **비밀 값, 필수.** 앱에 입력할 접속 코드 (12자 이상, 쉼표로 구분) |
 | `AUTH_ENABLED` | `true` | `false`면 인증 해제. `ENV`가 `local`일 때만 가능 |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | `X-Forwarded-For` 헤더를 믿을 프록시의 IP나 대역 (Uvicorn 설정). 운영 배포 때는 같은 Docker 네트워크에 있는 컨테이너(Nginx Proxy Manager)의 IP가 자동으로 들어감. 이 IP가 바뀌면 모든 사용자가 등록 횟수 제한을 함께 쓰게 되므로 재배포 필요 |
+| `TRUSTED_PROXY_HOST` | 없음 | `X-Forwarded-For` 헤더를 믿을 프록시의 호스트 이름. 등록 횟수 제한에 쓰는 사용자 IP를 확인하는 용도. 운영 배포 때는 `npm`(Nginx Proxy Manager 컨테이너)이 자동으로 들어가며, 컨테이너의 IP가 바뀌어도 이름으로 다시 찾음 |
 | `API_DOCS_ENABLED` | 로컬 `true`, 그 외 `false` | API 문서 화면을 열지 여부 |
 | `CORS_ALLOW_ORIGINS` | 없음 | 다른 출처의 웹페이지에서 API를 부를 때 허용할 주소 (쉼표로 구분) |
 | `MAX_UPLOAD_MB` | `50` | 업로드 요청 하나의 최대 크기. 파일이 없는 요청은 1MB 고정 |
@@ -189,19 +190,21 @@ openssl rand -hex 6    # AUTH_ACCESS_CODES (사용자나 그룹마다 하나씩 
 
 ## 배포
 
-`develop` 브랜치에 푸시하면 [GitHub Actions](.github/workflows/deploy-api.yml)가 서버에서 이미지를 새로 빌드하고 컨테이너를 교체합니다. 이때는 `.env` 대신 저장소의 Actions Secrets와 Variables를 사용합니다.
+`develop` 브랜치에 푸시하면 [GitHub Actions](.github/workflows/deploy-api.yml)가 운영 서버(라즈베리파이)에 자동으로 배포합니다. 서버에서는 빌드하지 않습니다.
 
-- Secrets: `SERVER_HOST`, `SERVER_USERNAME`, `SERVER_KEY`, `AUTH_SECRET`, `AUTH_ACCESS_CODES`, `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`
-- Variables: `APP_DIR`, `TARGET_BRANCH`, `REPO_URL`, `CONTAINER_NAME`, `IMAGE_NAME`, `CONTEXT_DIR`, `DEEPGRAM_MODEL`, `DEEPGRAM_LANGUAGE`, `DEEPGRAM_ENDPOINTING_MS`, `OPENAI_MODEL`, `ELEVENLABS_TTS_MODEL_ID`, `ELEVENLABS_BASE_URL`
+```
+GitHub Actions (ARM64) ── 이미지 빌드, 테스트 ──SSH──> 운영 서버: 새 컨테이너 실행 → 헬스체크 → 전환
+```
 
-- Variables 중 모델, 언어, 시간, 주소 항목은 등록하지 않으면 코드 기본값 사용
-- 답변 추천과 발화 교정 모델을 바꿀 때는 `OPENAI_MODEL` 등록 후 재배포
-- 위 목록에 없는 환경변수는 배포에 전달되지 않고 기본값으로 동작
-- **`APP_DIR`은 배포할 때마다 지우고 다시 받으므로** 배포 전용 폴더로 지정
+- PR에서는 빌드와 테스트만 실행
+- 새 컨테이너가 헬스체크를 통과해야 전환. 실패하면 이전 버전을 그대로 유지하고 Actions는 실패로 표시
+- 이미지는 커밋 SHA로 구분하고 현재와 직전 버전만 보관
+- 전환할 때 진행 중이던 실시간 음성 인식 연결은 끊기므로 통화가 없을 때 배포
 
-이미지 빌드가 성공해야 컨테이너를 교체하고, 새 컨테이너가 뜨는 동안에는 서비스가 잠시 멈춥니다. 2분 안에 헬스체크를 통과하지 못하면 이전 컨테이너로 되돌리고 배포는 실패 처리됩니다. 직전 이미지는 `<IMAGE_NAME>:previous`로 하나만 남깁니다.
+운영 환경변수는 저장소의 Secrets와 Variables에서 전달합니다. 등록 방법, 되돌리기, 서버 설치는 [GitHub Actions 문서](service-setting/04_github-actions.md) 참고.
 
-서버 구축 문서: [AWS Lightsail](service-setting/01_aws-lightsail.md), [Docker](service-setting/02_docker.md), [Nginx Proxy Manager](service-setting/03_nginx-proxy-manager.md)
+- 답변 추천과 발화 교정 모델을 바꿀 때는 Variables에 `OPENAI_MODEL` 등록 후 재배포
+- 배포 문서에 없는 환경변수는 전달되지 않고 기본값으로 동작
 
 ## 라이브러리
 

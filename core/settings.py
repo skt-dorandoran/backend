@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # 다른 출처의 웹페이지에서 API를 부를 때만 필요 (쉼표로 구분, 비우면 허용 안 함)
     CORS_ALLOW_ORIGINS: str = ""
 
+    # X-Forwarded-For를 믿을 프록시의 호스트 이름 (비우면 믿지 않음)
+    TRUSTED_PROXY_HOST: str = ""
+
     # 업로드 요청 하나의 최대 크기 (MB)
     MAX_UPLOAD_MB: int = 50
 

@@ -11,6 +11,7 @@ from core.auth import (
     is_valid_access_code,
     new_device_id,
 )
+from core.client_ip import get_client_ip
 from core.rate_limit import RateLimiter
 from schemas.auth_schema import RegisterRequest, TokenResponse
 
@@ -21,9 +22,9 @@ register_ip_limiter = RateLimiter(10, 10 * 60)
 register_total_limiter = RateLimiter(100, 10 * 60)
 
 
-def _client_key(request: Request) -> str:
+async def _client_key(request: Request) -> str:
     """요청한 IP. IPv6는 한 사용자가 /64 대역을 통째로 쓰므로 대역으로 묶는다."""
-    host = request.client.host if request.client else ""
+    host = await get_client_ip(request)
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
@@ -61,7 +62,7 @@ async def register(body: RegisterRequest, request: Request, response: Response):
     호출할 때마다 새 기기로 등록됩니다. 음성 모델은 만든 기기만 쓸 수 있으므로 앱은 받은 토큰을 저장해 두고,
     만료되기 전에 갱신 API를 써야 합니다.
     """
-    retry_after = register_ip_limiter.hit(_client_key(request)) or register_total_limiter.hit("all")
+    retry_after = register_ip_limiter.hit(await _client_key(request)) or register_total_limiter.hit("all")
     if retry_after:
         raise HTTPException(
             status_code=429,
