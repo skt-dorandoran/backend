@@ -227,13 +227,93 @@ test("수신 대기 연결이 끊겨도 진행 중인 발신은 유지되고, �
   callerListen.terminate();
   callee.json({ type: "accept", callId: "call-1" });
   await caller.next("callee_joined");
-  callee.terminate();
+  callee.close(1000);
   await caller.next("hangup");
 
   const again = await listen("B");
   const redial = await listen("A");
   redial.json({ type: "call", roomId: ROOM, callId: "call-2" });
   assert.equal((await again.next("incoming")).callId, "call-2");
+});
+
+async function talk() {
+  const call = await dial();
+  call.callee.json({ type: "accept", callId: "call-1" });
+  await call.caller.next("callee_joined");
+  return call;
+}
+
+/** 연결을 끊고 서버가 알아챌 때까지 기다린다. */
+async function drop(ws) {
+  const left = app.stats().connections - 1;
+  ws.terminate();
+  while (app.stats().connections > left) await setTimeout(5);
+}
+
+const rejoin = (ws, role) => ws.json({ type: "join", roomId: ROOM, callId: "call-1", role, rejoin: true });
+
+test("통화 중 끊긴 기기가 다시 연결하면 통화를 잇고 밀린 메시지를 받는다", async () => {
+  await start();
+  const { callee, caller } = await talk();
+  await drop(callee);
+  caller.json({ type: "offer", callId: "call-1", offer: { sdp: "old" } });
+  caller.json({ type: "ice", callId: "call-1", candidate: { candidate: "old" } });
+  caller.json({ type: "offer", callId: "call-1", offer: { sdp: "new" } });
+  caller.json({ type: "ice", callId: "call-1", candidate: { candidate: "new" } });
+  await caller.silent();
+
+  const back = await listen("B");
+  rejoin(back, "callee");
+  assert.equal((await back.next("joined")).peers, 1);
+  assert.equal((await back.next("offer")).offer.sdp, "new");
+  assert.equal((await back.next("ice")).candidate.candidate, "new");
+  back.json({ type: "answer", callId: "call-1", answer: { sdp: "a" } });
+  assert.equal((await caller.next("answer")).answer.sdp, "a");
+
+  await drop(caller);
+  await back.silent();
+  const callerBack = await connect("A");
+  rejoin(callerBack, "caller");
+  assert.equal((await callerBack.next("joined")).peers, 1);
+  callerBack.json({ type: "offer", callId: "call-1", offer: { sdp: "again" } });
+  assert.equal((await back.next("offer")).offer.sdp, "again");
+});
+
+test("끊긴 기기가 돌아오지 않으면 통화를 끝낸다", async () => {
+  await start({ rejoinMs: 50 });
+  const { callee, caller } = await talk();
+  callee.terminate();
+  assert.equal((await caller.next("hangup")).callId, "call-1");
+  assert.equal(app.stats().calls, 0);
+});
+
+test("끊긴 사이 통화가 끝났으면 다시 연결할 때 알려 준다", async () => {
+  await start();
+  const { callee, caller } = await talk();
+  await drop(callee);
+  caller.json({ type: "hangup", callId: "call-1" });
+  await caller.silent();
+  const back = await listen("B");
+  rejoin(back, "callee");
+  assert.equal((await back.next("hangup")).callId, "call-1");
+  const callerBack = await connect("A");
+  rejoin(callerBack, "caller");
+  await callerBack.next("hangup");
+  assert.equal(app.stats().calls, 0);
+});
+
+test("받은 기기가 끊긴 동안 다른 기기가 통화를 가로채거나 끝낼 수 없다", async () => {
+  await start();
+  const { callee, caller } = await talk();
+  const other = await listen("C");
+  await drop(callee);
+  other.json({ type: "accept", callId: "call-1" });
+  other.json({ type: "reject", callId: "call-1" });
+  other.json({ type: "hangup", callId: "call-1" });
+  rejoin(other, "callee");
+  await other.silent();
+  await caller.silent();
+  assert.equal(app.stats().calls, 1);
 });
 
 test("큰 메시지, 바이너리, 잦은 메시지는 연결을 닫는다", async () => {
@@ -290,7 +370,7 @@ test("응답하지 않는 연결을 정리한다", async () => {
 
 test("토큰이 만료되면 연결을 닫는다", async () => {
   await start({ heartbeatMs: 100 });
-  const ws = new WebSocket(url(), { headers: { Authorization: `Bearer ${await token("A", { exp: "1s" })}` } });
+  const ws = new WebSocket(url(), { headers: { Authorization: `Bearer ${await token("A", { exp: "2s" })}` } });
   clients.push(ws);
   assert.equal((await once(ws, "close"))[0], 1008);
 });
