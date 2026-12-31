@@ -21,6 +21,8 @@ const DEFAULTS = {
   // 상대가 느려 쌓인 데이터가 이보다 크면 연결을 끊는다
   maxBuffered: 256 * 1024,
   heartbeatMs: 30_000,
+  // 통화 중 연결이 끊긴 기기를 기다리는 시간. 앱이 통화를 다시 잇는 시간(30초)과 같다
+  rejoinMs: 30_000,
 };
 
 /** API(core/auth.py)가 발급한 토큰을 같은 조건(HS256, exp와 sub 필수)으로 확인한다. */
@@ -98,11 +100,13 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
 
   function endCall(call, type, except) {
     calls.delete(call.callId);
+    clearTimeout(call.callerTimer);
+    clearTimeout(call.calleeTimer);
     const message = { type, roomId: call.roomId, callId: call.callId };
     for (const ws of [call.caller, call.callee]) {
       if (ws !== except) send(ws, message);
     }
-    if (type === "hangup" && !call.callee) notifyRoom(call, message);
+    if (type === "hangup" && !call.calleeDevice) notifyRoom(call, message);
     log(`call ended (${type}), active calls: ${calls.size}`);
   }
 
@@ -117,9 +121,28 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
       calleeDevice: null,
       pendingOffer: null,
       pendingIce: [],
+      callerTimer: null,
+      calleeTimer: null,
     };
     calls.set(callId, call);
     return call;
+  }
+
+  /** 끊긴 기기가 돌아오거나 전화를 받으면, 그 사이 발신자가 보낸 메시지를 전달한다. */
+  function deliverPending(call) {
+    if (call.pendingOffer) send(call.callee, call.pendingOffer);
+    for (const ice of call.pendingIce) send(call.callee, ice);
+    call.pendingOffer = null;
+    call.pendingIce = [];
+  }
+
+  /** 받은 통화는 [limits.rejoinMs] 동안 기다렸다가, 돌아오지 않으면 끝낸다. */
+  function detach(call, ws) {
+    const side = call.caller === ws ? "caller" : "callee";
+    call[side] = null;
+    clearTimeout(call[`${side}Timer`]);
+    call[`${side}Timer`] = setTimeout(() => endCall(call, "hangup"), limits.rejoinMs);
+    log(`${side} disconnected, waiting for rejoin`);
   }
 
   const handlers = {
@@ -136,7 +159,7 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
       if (!isId(roomId) || !isId(callId)) return;
       let call = calls.get(callId);
       // join이 먼저 도착했으면 그 연결을 유지한다. 다른 기기의 통화는 건드리지 못한다.
-      if (call && (call.callerDevice !== ws.deviceId || call.callee || call.announced)) return;
+      if (call && (call.callerDevice !== ws.deviceId || call.calleeDevice || call.announced)) return;
       if (!call) {
         for (const old of [...calls.values()]) {
           if (old.caller === ws) endCall(old, "hangup", ws);
@@ -154,39 +177,41 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
       });
     },
 
-    join(ws, { roomId, callId, role }) {
+    // rejoin은 통화 중 끊겼다가 다시 연결한 경우다. 그 사이 통화가 끝났으면 알려 준다.
+    join(ws, { roomId, callId, role, rejoin }) {
       if (!isId(roomId) || !isId(callId)) return;
       let call = calls.get(callId);
+      if (rejoin === true && !call) return send(ws, { type: "hangup", roomId, callId });
       if (role === "caller") {
         if (call && call.callerDevice !== ws.deviceId) return;
         call ??= createCall(ws, callId, roomId);
         if (!call) return send(ws, { type: "rejected", roomId, callId });
         call.caller = ws;
+        clearTimeout(call.callerTimer);
       } else if (role === "callee" && call?.calleeDevice === ws.deviceId) {
         call.callee = ws;
+        clearTimeout(call.calleeTimer);
       } else {
         return;
       }
-      send(ws, { type: "joined", roomId, peers: call.caller && call.callee ? 1 : 0 });
+      send(ws, { type: "joined", roomId, peers: call.calleeDevice ? 1 : 0 });
+      if (role === "callee") deliverPending(call);
     },
 
     accept(ws, { callId }) {
       const call = calls.get(callId);
-      if (!call || call.callee || call.callerDevice === ws.deviceId || !ws.rooms.has(call.roomId)) return;
+      if (!call || call.calleeDevice || call.callerDevice === ws.deviceId || !ws.rooms.has(call.roomId)) return;
       call.callee = ws;
       call.calleeDevice = ws.deviceId;
       send(call.caller, { type: "callee_joined", callId });
-      if (call.pendingOffer) send(ws, call.pendingOffer);
-      for (const ice of call.pendingIce) send(ws, ice);
-      call.pendingOffer = null;
-      call.pendingIce = [];
+      deliverPending(call);
       log(`call accepted, active calls: ${calls.size}`);
     },
 
     reject(ws, { callId }) {
       const call = calls.get(callId);
       if (!call) return;
-      const allowed = call.callee ? call.callee === ws : ws.rooms.has(call.roomId) && call.callerDevice !== ws.deviceId;
+      const allowed = call.calleeDevice ? call.callee === ws : ws.rooms.has(call.roomId) && call.callerDevice !== ws.deviceId;
       if (allowed) endCall(call, "rejected", ws);
     },
 
@@ -201,7 +226,10 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
       if (call?.caller !== ws || !isObject(msg.offer)) return;
       const message = { type: "offer", roomId: call.roomId, callId: call.callId, offer: msg.offer };
       if (call.callee) send(call.callee, message);
-      else call.pendingOffer = message;
+      else {
+        call.pendingOffer = message;
+        call.pendingIce = []; // 앞서 모은 ICE는 이전 offer의 것이다
+      }
     },
 
     answer(ws, msg) {
@@ -255,7 +283,7 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
       if (isObject(msg) && Object.hasOwn(handlers, msg.type)) handlers[msg.type](ws, msg);
     });
 
-    ws.on("close", () => {
+    ws.on("close", (code) => {
       const left = deviceConnections.get(ws.deviceId) - 1;
       if (left > 0) deviceConnections.set(ws.deviceId, left);
       else deviceConnections.delete(ws.deviceId);
@@ -265,7 +293,10 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
         if (room.size === 0) subscribers.delete(roomId);
       }
       for (const call of [...calls.values()]) {
-        if (call.caller === ws || call.callee === ws) endCall(call, "hangup", ws);
+        if (call.caller !== ws && call.callee !== ws) continue;
+        // 앱이 스스로 닫았거나(1000) 아직 받지 않은 전화면 바로 끝낸다.
+        if (code === 1000 || !call.calleeDevice) endCall(call, "hangup", ws);
+        else detach(call, ws);
       }
     });
   });
