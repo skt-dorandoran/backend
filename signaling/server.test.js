@@ -370,7 +370,7 @@ test("응답하지 않는 연결을 정리한다", async () => {
 
 test("토큰이 만료되면 연결을 닫는다", async () => {
   await start({ heartbeatMs: 100 });
-  const ws = new WebSocket(url(), { headers: { Authorization: `Bearer ${await token("A", { exp: "1s" })}` } });
+  const ws = new WebSocket(url(), { headers: { Authorization: `Bearer ${await token("A", { exp: "2s" })}` } });
   clients.push(ws);
   assert.equal((await once(ws, "close"))[0], 1008);
 });
