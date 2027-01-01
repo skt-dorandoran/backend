@@ -6,11 +6,9 @@
 - 환경변수 항목은 [README](../README.md#환경변수)를 참고합니다.
 
 ## 인증
-백엔드 서버를 거치는 테스트에는 토큰이 필요합니다. 서버를 띄운 뒤 `.env`의 `AUTH_ACCESS_CODES`에 적은 접속 코드로 토큰을 받아 환경변수에 넣습니다. 스크립트가 이 값을 읽어 요청에 붙입니다.
+백엔드 서버를 거치는 테스트에는 토큰이 필요합니다. 서버를 띄운 뒤 토큰을 받아 환경변수에 넣습니다. 스크립트가 이 값을 읽어 요청에 붙입니다.
 ```bash
-read -rs ACCESS_CODE   # 접속 코드 입력
-export API_ACCESS_TOKEN=$(curl -s http://127.0.0.1:8000/api/v1/auth/register \
-  -H 'Content-Type: application/json' -d "{\"accessCode\":\"$ACCESS_CODE\"}" \
+export API_ACCESS_TOKEN=$(curl -s -X POST http://127.0.0.1:8000/api/v1/auth/register \
   | python3 -c 'import json, sys; print(json.load(sys.stdin)["accessToken"])')
 ```
 `index-2.html`을 인증 없이 쓸 때는 `.env`에 `AUTH_ENABLED=false`를 적습니다. 로컬 환경에서만 끌 수 있습니다.

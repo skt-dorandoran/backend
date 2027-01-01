@@ -49,8 +49,6 @@ class Settings(BaseSettings):
     # API 인증 (core/auth.py에서 값을 검사한다)
     AUTH_ENABLED: bool = True
     AUTH_SECRET: SecretStr = SecretStr("")
-    # 앱에 입력할 접속 코드 (쉼표로 구분)
-    AUTH_ACCESS_CODES: SecretStr = SecretStr("")
 
     # 통화 중계(TURN) 서버의 주소와 비밀 값. 비우면 앱에 ICE 서버를 알려 주지 않는다.
     TURN_HOST: str = ""

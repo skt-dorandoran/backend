@@ -48,7 +48,7 @@ jobs:
       - name: Smoke test
         run: |
           docker run -d --name smoke --memory 512m -e ENV=production \
-            -e AUTH_SECRET="$(openssl rand -hex 32)" -e AUTH_ACCESS_CODES="$(openssl rand -hex 6)" "$IMAGE"
+            -e AUTH_SECRET="$(openssl rand -hex 32)" "$IMAGE"
           for _ in $(seq 60); do
             state="$(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' smoke)"
             [ "$state" = "running starting" ] || break
@@ -104,7 +104,6 @@ jobs:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
-          AUTH_ACCESS_CODES: ${{ secrets.AUTH_ACCESS_CODES }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
@@ -115,7 +114,7 @@ jobs:
           TURN_SECRET: ${{ secrets.TURN_SECRET }}
         run: >-
           deploy/send-image.sh api "$TAG" image.tar.gz
-          AUTH_SECRET AUTH_ACCESS_CODES OPENAI_API_KEY OPENAI_MODEL OPENAI_BASE_URL
+          AUTH_SECRET OPENAI_API_KEY OPENAI_MODEL OPENAI_BASE_URL
           OPENAI_FALLBACK_API_KEY OPENAI_FALLBACK_MODEL OPENAI_FALLBACK_BASE_URL
           TURN_HOST TURN_SECRET
 

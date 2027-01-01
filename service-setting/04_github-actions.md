@@ -56,7 +56,6 @@ GitHub Actions를 통한 규칙 기반 자동 배포
 | `DEPLOY_SSH_KEY` | 배포 전용 SSH 비밀 키 | 아래 '배포 키' 참고 |
 | `DEPLOY_KNOWN_HOSTS` | 서버의 호스트 키 | `ssh-keyscan -t ed25519 -p 포트 호스트`. 서버의 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`와 지문 대조 |
 | `AUTH_SECRET` | 토큰 서명 키 | `openssl rand -hex 32` |
-| `AUTH_ACCESS_CODES` | 앱에 입력할 접속 코드 | `openssl rand -hex 6` (여러 개면 쉼표로 연결) |
 | `TURN_SECRET` | TURN 단기 계정을 만드는 키 | `openssl rand -hex 32` |
 
 `Settings` - `Secrets and variables` - `Actions`
@@ -80,7 +79,6 @@ docker logs --tail 100 tmate-signaling
 ```
 
 - 되돌린 뒤 `develop`에 푸시하면 새 버전이 다시 배포되므로, 문제가 된 커밋도 되돌려야 함
-- 접속 코드 확인: `grep AUTH_ACCESS_CODES .env`
 
 ## 서버를 새로 구성할 때
 

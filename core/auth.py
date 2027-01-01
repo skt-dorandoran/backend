@@ -1,5 +1,3 @@
-import hashlib
-import hmac
 import secrets
 import time
 
@@ -16,7 +14,6 @@ from core.settings import is_local, settings
 ALGORITHM = "HS256"
 TOKEN_TTL_SECONDS = 90 * 24 * 60 * 60
 MIN_SECRET_BYTES = 32
-MIN_ACCESS_CODE_LENGTH = 12
 
 REGISTER_PATH = "/api/v1/auth/register"
 
@@ -31,10 +28,6 @@ PUBLIC_PATHS = frozenset({
 })
 
 
-def _access_codes() -> list[str]:
-    return [c.strip() for c in settings.AUTH_ACCESS_CODES.get_secret_value().split(",") if c.strip()]
-
-
 def check_auth_settings() -> None:
     """인증 설정이 잘못되면 서버를 띄우지 않는다. 메시지에 설정값을 담지 않는다."""
     if not settings.AUTH_ENABLED:
@@ -46,29 +39,12 @@ def check_auth_settings() -> None:
         raise RuntimeError(
             f"AUTH_SECRET이 없거나 {MIN_SECRET_BYTES}바이트보다 짧습니다. README의 '인증' 항목을 참고해 설정하세요"
         )
-    codes = _access_codes()
-    if not codes:
-        raise RuntimeError("AUTH_ACCESS_CODES가 비어 있습니다. README의 '인증' 항목을 참고해 설정하세요")
-    if any(len(code) < MIN_ACCESS_CODE_LENGTH for code in codes):
-        raise RuntimeError(f"AUTH_ACCESS_CODES의 접속 코드는 각각 {MIN_ACCESS_CODE_LENGTH}자 이상이어야 합니다")
 
 
 check_auth_settings()
 
 # 인증을 끈 로컬 환경에서는 비밀 값이 없어도 등록 API가 동작하도록 임시 값을 쓴다.
 _secret = settings.AUTH_SECRET.get_secret_value() or secrets.token_hex(MIN_SECRET_BYTES)
-_code_hashes = [hashlib.sha256(code.encode()).digest() for code in _access_codes()]
-
-
-def is_valid_access_code(code: str) -> bool:
-    if not settings.AUTH_ENABLED:
-        return True
-    digest = hashlib.sha256(code.strip().encode()).digest()
-    # 어느 코드와 얼마나 비슷한지 응답 시간으로 드러나지 않도록 전부 비교한다.
-    matched = False
-    for expected in _code_hashes:
-        matched |= hmac.compare_digest(digest, expected)
-    return matched
 
 
 def new_device_id() -> str:
