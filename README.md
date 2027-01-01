@@ -2,7 +2,7 @@
 
 청각장애인을 위한 AI 통화 앱 **T.mate**의 백엔드 API 서버입니다. (SKT FLY AI 8기 도란도란 1팀)
 
-답변 추천, 발화 교정, 기기 인증, 1:1 통화 연결을 처리합니다. 자막과 음성 합성은 Android 앱이 기기 안에서 처리하며, 통화 음성은 이 API 서버로 보내지 않습니다. 동작 화면은 [기능 시연 영상](https://www.youtube.com/watch?v=IDYq5XzOaw8) 참고.
+답변 추천, 발화 교정, 기기 인증, 1:1 통화 연결을 처리합니다. 자막, 침묵과 되묻는 말 감지, 음성 합성, 음성 클론은 [Android 앱](https://github.com/skt-dorandoran/frontend)이 기기 안에서 처리하며, 통화 음성은 이 API 서버로 보내지 않습니다. 동작 화면은 [기능 시연 영상](https://www.youtube.com/watch?v=IDYq5XzOaw8) 참고.
 
 ## 기능
 
