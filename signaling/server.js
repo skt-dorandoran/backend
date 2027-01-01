@@ -121,6 +121,7 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
       calleeDevice: null,
       pendingOffer: null,
       pendingIce: [],
+      deliveredTo: null, // 밀린 메시지를 마지막으로 전달한 연결
       callerTimer: null,
       calleeTimer: null,
     };
@@ -128,12 +129,16 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
     return call;
   }
 
-  /** 끊긴 기기가 돌아오거나 전화를 받으면, 그 사이 발신자가 보낸 메시지를 전달한다. */
+  /**
+   * 전화를 받거나 끊긴 기기가 돌아오면 밀린 메시지를 전달한다.
+   * 보낸 연결이 이미 죽어 있을 수 있으므로 answer가 올 때까지 보관했다가, 새 연결로 돌아오면 다시 보낸다.
+   */
   function deliverPending(call) {
+    if (call.deliveredTo === call.callee) return;
+    call.deliveredTo = call.callee;
     if (call.pendingOffer) send(call.callee, call.pendingOffer);
     for (const ice of call.pendingIce) send(call.callee, ice);
-    call.pendingOffer = null;
-    call.pendingIce = [];
+    if (!call.pendingOffer) call.pendingIce = [];
   }
 
   /** 받은 통화는 [limits.rejoinMs] 동안 기다렸다가, 돌아오지 않으면 끝낸다. */
@@ -198,9 +203,19 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
       if (role === "callee") deliverPending(call);
     },
 
+    // 앱은 연결될 때까지 accept를 거듭 보낸다. 받은 기기가 새 연결로 보내면 그 연결로 옮긴다.
     accept(ws, { callId }) {
+      if (!isId(callId) || ws.rooms.size === 0) return;
       const call = calls.get(callId);
-      if (!call || call.calleeDevice || call.callerDevice === ws.deviceId || !ws.rooms.has(call.roomId)) return;
+      if (!call) return send(ws, { type: "hangup", roomId: [...ws.rooms][0], callId });
+      if (call.callerDevice === ws.deviceId || !ws.rooms.has(call.roomId)) return;
+      if (call.calleeDevice) {
+        if (call.calleeDevice !== ws.deviceId || call.callee === ws) return;
+        call.callee = ws;
+        clearTimeout(call.calleeTimer);
+        deliverPending(call);
+        return log("callee moved to a new connection");
+      }
       call.callee = ws;
       call.calleeDevice = ws.deviceId;
       send(call.caller, { type: "callee_joined", callId });
@@ -225,16 +240,16 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
       const call = calls.get(msg.callId);
       if (call?.caller !== ws || !isObject(msg.offer)) return;
       const message = { type: "offer", roomId: call.roomId, callId: call.callId, offer: msg.offer };
-      if (call.callee) send(call.callee, message);
-      else {
-        call.pendingOffer = message;
-        call.pendingIce = []; // 앞서 모은 ICE는 이전 offer의 것이다
-      }
+      call.pendingOffer = message;
+      call.pendingIce = []; // 앞서 모은 ICE는 이전 offer의 것이다
+      send(call.callee, message);
     },
 
     answer(ws, msg) {
       const call = calls.get(msg.callId);
       if (!call || call.callee !== ws || !isObject(msg.answer)) return;
+      call.pendingOffer = null;
+      call.pendingIce = [];
       send(call.caller, { type: "answer", roomId: call.roomId, callId: call.callId, answer: msg.answer });
     },
 
@@ -242,10 +257,11 @@ export function createSignalingServer({ secret, log = console.log, ...overrides 
       const call = calls.get(msg.callId);
       if (!call || !isObject(msg.candidate)) return;
       const message = { type: "ice", roomId: call.roomId, callId: call.callId, candidate: msg.candidate };
-      if (call.callee === ws) send(call.caller, message);
-      else if (call.caller !== ws) return;
-      else if (call.callee) send(call.callee, message);
-      else if (call.pendingIce.length < limits.maxPendingIce) call.pendingIce.push(message);
+      if (call.callee === ws) return send(call.caller, message);
+      if (call.caller !== ws) return;
+      send(call.callee, message);
+      const waiting = !call.callee || call.pendingOffer;
+      if (waiting && call.pendingIce.length < limits.maxPendingIce) call.pendingIce.push(message);
     },
   };
 
