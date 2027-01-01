@@ -62,7 +62,7 @@ GitHub Actions를 통한 규칙 기반 자동 배포
 `Settings` - `Secrets and variables` - `Actions`
 
 - Secrets: `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `ELEVENLABS_API_KEY` (발급 방법: [README](../README.md#api-키-발급))
-- Variables: `TURN_HOST` (공인 IP를 가리키는 도메인. 운영은 `rigizer.duckdns.org`)
+- Variables와 `production` 환경의 Secrets에 같은 값으로: `TURN_HOST` (`deploy-turn`은 로그에서 가려지도록 Secret을 사용. 공인 IP를 가리키는 도메인. 운영은 `rigizer.duckdns.org`)
 - Variables (없으면 코드 기본값): `DEEPGRAM_MODEL`, `DEEPGRAM_LANGUAGE`, `DEEPGRAM_ENDPOINTING_MS`, `OPENAI_MODEL`, `OPENAI_BASE_URL`, `ELEVENLABS_TTS_MODEL_ID`, `ELEVENLABS_BASE_URL`
 - 예비 AI 서비스 (없으면 사용 안 함): Secret `OPENAI_FALLBACK_API_KEY`, Variables `OPENAI_FALLBACK_MODEL`, `OPENAI_FALLBACK_BASE_URL`
 

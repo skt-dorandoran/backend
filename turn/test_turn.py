@@ -61,7 +61,10 @@ class Client:
         self.sock.send(struct.pack("!HHI", kind, len(body), MAGIC) + transaction + body)
 
     def _receive(self) -> tuple[int, bytes, dict[int, bytes]]:
-        data = self.sock.recv(4096)
+        return self._parse(self.sock.recv(4096))
+
+    @staticmethod
+    def _parse(data: bytes) -> tuple[int, bytes, dict[int, bytes]]:
         kind, length = struct.unpack("!HH", data[:4])
         attributes, offset = {}, 20
         while offset < 20 + length:

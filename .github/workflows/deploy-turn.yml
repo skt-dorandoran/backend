@@ -80,17 +80,22 @@ jobs:
           DEPLOY_TARGET: ${{ secrets.DEPLOY_TARGET }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          TURN_HOST: ${{ vars.TURN_HOST }}
+          TURN_HOST: ${{ secrets.TURN_HOST }}
           TURN_SECRET: ${{ secrets.TURN_SECRET }}
         run: deploy/send-image.sh turn "$TAG" image.tar.gz TURN_HOST TURN_SECRET
 
-      # 외부에서 중계까지 되는지 확인한다. 공유기에서 포트를 열기 전에는 경고만 남는다.
+      # 외부에서 접속, 중계, 계정 확인, 내부망 차단을 시험한다. 로그는 누구나 볼 수 있어 공인 IP를 가린다.
       - name: Check public address
         env:
-          TURN_HOST: ${{ vars.TURN_HOST }}
+          TURN_HOST: ${{ secrets.TURN_HOST }}
           TURN_SECRET: ${{ secrets.TURN_SECRET }}
         run: |
           PUBLIC_IP="$(dig +short A "$TURN_HOST" | tail -n 1)"
-          export PUBLIC_IP TURN_SERVER="$TURN_HOST"
-          timeout 120 python3 turn/test_turn.py TurnTest.test_rejects_bad_credentials TurnTest.test_relays_between_two_clients \
-            || echo "::warning::외부에서 TURN 서버를 쓸 수 없습니다. 공유기의 포트 전달을 확인하세요."
+          [ -n "$PUBLIC_IP" ] || { echo "::error::TURN 서버의 주소를 찾지 못했습니다"; exit 1; }
+          echo "::add-mask::$PUBLIC_IP"
+          export PUBLIC_IP TURN_SERVER="$PUBLIC_IP"
+          result=0
+          timeout 180 python3 turn/test_external.py || result=1
+          timeout 60 python3 turn/test_turn.py -v TurnTest.test_rejects_bad_credentials TurnTest.test_relays_between_two_clients || result=1
+          [ "$result" = 0 ] || echo "::error::외부 시험에 실패했습니다. 공유기의 포트 전달과 TURN 서버를 확인하세요."
+          exit "$result"

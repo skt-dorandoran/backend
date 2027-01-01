@@ -22,7 +22,7 @@ TURN 서버는 Nginx Proxy Manager를 거치지 않으므로 공유기에서 직
 
 - 외부 포트와 내부 포트는 같은 번호여야 함
 - 서버가 DHCP로 IP를 받으므로 공유기에서 `192.168.75.218`을 고정 할당
-- 확인: `Actions` - `deploy-turn` - `Run workflow` 실행 후 `Check public address`에 경고가 없으면 외부에서 중계까지 정상
+- 확인: `Actions` - `deploy-turn` - `Run workflow` 실행 후 `Check public address`가 성공하면 외부에서 중계까지 정상. 접속(UDP, TCP), 중계 포트 12개의 양방향 전달, 잘못된 계정과 내부망 주소의 거절을 시험함
 - 서버와 같은 공유기에 연결된 기기는 공인 주소로 접속되지 않을 수 있음. 휴대폰은 LTE나 5G로 확인
 
 ## 제한
