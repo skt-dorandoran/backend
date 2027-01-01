@@ -2,28 +2,22 @@
 
 청각장애인을 위한 AI 통화 앱 **T.mate**의 백엔드 API 서버입니다. (SKT FLY AI 8기 도란도란 1팀)
 
-실시간 자막, 추천 답변, 침묵과 이해 실패 감지, 발화 교정, 음성 클론을 처리합니다. Android 앱은 이 서버를 거쳐 Deepgram, OpenAI, ElevenLabs를 사용합니다. 동작 화면은 [기능 시연 영상](https://www.youtube.com/watch?v=IDYq5XzOaw8) 참고.
+답변 추천, 발화 교정, 기기 인증, 1:1 통화 연결을 처리합니다. 자막, 침묵과 되묻는 말 감지, 음성 합성, 음성 클론은 [Android 앱](https://github.com/skt-dorandoran/frontend)이 기기 안에서 처리하며, 통화 음성은 이 API 서버로 보내지 않습니다. 동작 화면은 [기능 시연 영상](https://www.youtube.com/watch?v=IDYq5XzOaw8) 참고.
 
 ## 기능
 
 | 기능 | 설명 | 사용 서비스 |
 | --- | --- | --- |
-| 실시간 음성 인식 | WebSocket으로 받은 음성을 자막으로 변환하고 한국어 띄어쓰기를 보정 | Deepgram Nova-3, PyKoSpacing 모델 |
-| 침묵 감지 | 지정한 시간 동안 말이 없으면 알림 | 자체 구현 |
-| 이해 실패 감지 | "다시 말해주세요" 같은 표현이 2회 쌓이면 AI 교정 전환 신호 전송 | 자체 구현 |
-| 답변 추천 | 대화 맥락에 맞는 답변 2개를 스트리밍으로 생성 | OpenAI GPT-6 Luna |
-| 발화 교정 | 잘못 인식된 발음을 문맥에 맞는 문장으로 복원 | OpenAI GPT-6 Luna |
-| 음성 클론 | 음성 샘플로 사용자 목소리 모델 생성, 삭제 | ElevenLabs |
-| 음성 합성 | 클론한 목소리로 텍스트를 읽은 WAV 생성 | ElevenLabs Multilingual v2 |
+| 답변 추천 | 대화 맥락에 맞는 답변 2개를 스트리밍으로 생성 | OpenAI 호환 API (운영: NVIDIA) |
+| 발화 교정 | 잘못 인식된 발음을 문맥에 맞는 문장으로 복원 | OpenAI 호환 API (운영: NVIDIA) |
 | 1:1 통화 연결 | 앱끼리 통화를 맺는 시그널링 서버와, 직접 연결되지 않을 때 음성을 중계하는 TURN 서버 | ws, coturn |
 
 ## 구성
 
 ```
 Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 저장소)
-                                                        ├─ Deepgram    음성 인식
-                                                        ├─ OpenAI      답변 추천, 발화 교정
-            │                    │                      └─ ElevenLabs  음성 클론, 음성 합성
+            │                    │                      └─ OpenAI 호환 API (운영: NVIDIA)
+            │                    │                         답변 추천, 발화 교정
             │                    └──> signaling (통화 연결)
             └── UDP / TCP 3478 ──> turn (STUN, 음성 중계)
 ```
@@ -35,17 +29,15 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | `routers/` | API 경로 |
 | `schemas/` | 요청, 응답 형식 |
 | `services/` | 기능 구현 |
-| `clients/` | Deepgram 연결 |
-| `docs/` | [실시간 음성 인식 WebSocket 문서](docs/websocket.md) |
+| `docs/` | [음성 인식 WebSocket 주소의 응답](docs/websocket.md) |
 | `signaling/` | [통화 시그널링 서버](signaling/README.md) (Node.js) |
 | `turn/` | TURN, STUN 서버 설정과 시험 (coturn) |
-| `scripts/` | 띄어쓰기 모델 다운로드 |
-| `tests/` | 인증, 클라이언트 IP, TURN 계정, API 문서, 띄어쓰기, AI 오류 처리, 교정 결과 확인 자동 테스트 |
+| `tests/` | 인증, 클라이언트 IP, TURN 계정, API 문서, 이해 실패 판정, AI 오류 처리, 교정 결과 확인 자동 테스트 |
 | `deploy/` | 운영 서버의 배포 스크립트 |
 | `tools/` | [로컬 테스트 스크립트](tools/README.md) |
 | `service-setting/` | 서버 구축 문서 |
 
-데이터베이스는 없습니다. 통화별 이해 실패 횟수와 호출 횟수 기록은 메모리에만 있어서 서버를 재시작하면 초기화됩니다.
+데이터베이스는 없습니다. 호출 횟수 기록은 메모리에만 있어서 서버를 재시작하면 초기화됩니다.
 
 ## API
 
@@ -62,15 +54,17 @@ HTTP API의 요청, 응답, 오류 형식은 서버 실행 후 아래 주소에�
 | GET | `/` | 서버 동작 확인 |
 | POST | `/api/v1/auth/register` | 접속 코드로 토큰 발급 |
 | POST | `/api/v1/auth/refresh` | 토큰 갱신 |
-| WS | `/api/v1/speech/transcribe/ws` | 실시간 음성 인식, 침묵 감지, 이해 실패 감지 |
-| POST | `/api/v1/speech/transcribe` | 음성 파일 인식 (SSE 응답, 개발용) |
 | GET | `/api/v1/call/ice-servers` | 통화용 STUN, TURN 서버와 1시간짜리 TURN 계정 발급 |
 | POST | `/api/v1/ai/generate-response` | 답변 추천 (JSON을 나눠서 전송) |
 | POST | `/api/v1/ai/generate-response-static` | 답변 추천 (한 번에 응답) |
 | POST | `/api/v1/ai/correct-speech` | 발화 교정 |
-| POST | `/api/v1/ai/synthesize-response` | 음성 합성 (WAV 응답) |
-| POST | `/api/v1/voice/clone` | 음성 클론 생성 |
-| DELETE | `/api/v1/voice/{voiceId}` | 음성 클론 삭제 |
+
+아래 주소는 서버가 제공하지 않습니다. 토큰을 확인한 뒤 본문과 음성을 읽지 않고 바로 답합니다.
+
+| 주소 | 응답 |
+| --- | --- |
+| `POST /api/v1/speech/transcribe`<br>`POST /api/v1/ai/synthesize-response`<br>`POST /api/v1/voice/clone`<br>`DELETE /api/v1/voice/{voiceId}` | 410, `code`는 `not_provided` |
+| `WS /api/v1/speech/transcribe/ws` | [종료 코드 1008](docs/websocket.md) |
 
 ### 인증
 
@@ -84,27 +78,18 @@ HTTP API의 요청, 응답, 오류 형식은 서버 실행 후 아래 주소에�
 
 - 401: 토큰이 없거나 유효하지 않음 (WebSocket도 연결 전에 거부)
 - 429: 호출 횟수 초과, `Retry-After` 헤더 포함 (WebSocket도 연결 전에 거부)
-- 403: 다른 기기가 만든 음성 모델을 사용하거나 삭제하려는 경우
-
-**음성 모델**
-
-- 만든 기기에서만 사용, 삭제 가능
-- 소유자를 ElevenLabs 음성의 `description`에 저장하므로 직접 수정 금지
-- 앱을 다시 등록하면 기기 ID가 바뀌어 음성 모델을 새로 만들어야 함
-- 주인이 없어진 모델은 ElevenLabs에서 직접 삭제
 
 **호출 횟수 제한** (한꺼번에 써도 되고, 쓴 만큼 시간이 지나면서 다시 채워짐)
 
 | 대상 | 제한 |
 | --- | --- |
 | 등록 | IP마다 10분에 10회, 전체 10분에 100회 |
-| 음성 클론 생성 | 기기마다 1시간에 20회 |
-| 실시간 음성 인식 연결 | 기기마다 1분에 30회 |
+| WebSocket 연결 | 기기마다 1분에 30회 |
 | 나머지 API | 기기마다 1분에 120회 |
 
 횟수는 프로세스 메모리에서 셉니다. Uvicorn 워커나 서버를 늘리면 각자 따로 세므로 Redis 같은 공용 저장소로 바꿔야 합니다.
 
-접속 코드를 바꿔도 이미 발급한 토큰은 만료될 때까지 유효합니다. 전부 무효로 만들려면 `AUTH_SECRET`을 바꾸면 되는데, 모든 기기가 다시 등록해야 하고 기존 음성 모델도 쓸 수 없게 됩니다.
+접속 코드를 바꿔도 이미 발급한 토큰은 만료될 때까지 유효합니다. 전부 무효로 만들려면 `AUTH_SECRET`을 바꾸면 되는데, 모든 기기가 다시 등록해야 합니다.
 
 ### 발화 교정이 내용을 바꾸지 않게 하는 방법
 
@@ -127,10 +112,6 @@ HTTP API의 요청, 응답, 오류 형식은 서버 실행 후 아래 주소에�
 - 멈춘 시간이 지나면 요청 하나로 확인하고, 성공하면 저절로 재개
 - 한 번에 6초, 다시 시도해도 13초 안에 끝남 (앱은 교정 15초, 추천 20초까지 기다림)
 - 사용량 소진과 키 거부는 서버 로그에 `ERROR`로 한 번 남음: `docker logs tmate-api 2>&1 | grep -E 'AI (사용량|키|호출)'`
-
-### 실시간 음성 인식
-
-연결 방법과 메시지 형식은 [WebSocket 문서](docs/websocket.md) 참고.
 
 ## 구동
 
@@ -161,11 +142,8 @@ Python 3.15 필요
 python3.15 -m venv .venv
 source .venv/bin/activate        # Windows: .\.venv\Scripts\activate
 pip install -r requirements.txt
-python scripts/download_spacing_model.py
 uvicorn main:app --reload
 ```
-
-`download_spacing_model.py`는 띄어쓰기 모델(약 2.4MB)을 `models/`에 받는 스크립트로, 처음 한 번만 실행하면 됩니다. 모델이 없으면 서버가 뜨지 않습니다. Docker는 이미지 빌드 때 자동으로 받습니다.
 
 자동 테스트 (외부 API, `.env` 불필요)
 
@@ -188,18 +166,11 @@ python -m unittest discover -s tests
 | `API_DOCS_ENABLED` | 로컬 `true`, 그 외 `false` | API 문서 화면을 열지 여부 |
 | `CORS_ALLOW_ORIGINS` | 없음 | 다른 출처의 웹페이지에서 API를 부를 때 허용할 주소 (쉼표로 구분) |
 | `MAX_UPLOAD_MB` | `50` | 업로드 요청 하나의 최대 크기. 파일이 없는 요청은 1MB 고정 |
-| `DEEPGRAM_API_KEY` | 없음 | **비밀 값.** 음성 인식에 필요 |
-| `DEEPGRAM_MODEL` | `nova-3` | 음성 인식 모델 |
-| `DEEPGRAM_LANGUAGE` | `ko` | 인식할 언어 |
-| `DEEPGRAM_ENDPOINTING_MS` | `300` | 문장이 끝났다고 판단하는 침묵 시간 (ms) |
 | `OPENAI_API_KEY` | 없음 | **비밀 값.** 답변 추천, 발화 교정에 필요 |
 | `OPENAI_MODEL` | `gpt-6-luna` | 텍스트 생성 모델. Structured Outputs 지원 필수, 추론 모델이면 `reasoning_effort`의 `none`도 지원 필요 |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI와 호환되는 다른 서비스를 쓸 때의 주소. [NVIDIA 사용](#nvidia-api-사용) 참고 |
 | `OPENAI_FALLBACK_API_KEY`<br>`OPENAI_FALLBACK_MODEL` | 없음 | 위 서비스가 실패할 때 쓸 예비 서비스의 **비밀 값**과 모델. 둘 다 넣어야 켜지며, 켜면 대화 글이 이 서비스로도 전송됨 |
 | `OPENAI_FALLBACK_BASE_URL` | `https://api.openai.com/v1` | 예비 서비스의 주소 |
-| `ELEVENLABS_API_KEY` | 없음 | **비밀 값.** 음성 클론, 음성 합성에 필요 |
-| `ELEVENLABS_TTS_MODEL_ID` | `eleven_multilingual_v2` | 음성 합성 모델 |
-| `ELEVENLABS_BASE_URL` | `https://api.elevenlabs.io` | ElevenLabs API 주소 |
 | `TURN_HOST` | 없음 | TURN 서버의 도메인. 비우면 앱에 빈 ICE 서버 목록을 반환 |
 | `TURN_SECRET` | 없음 | **비밀 값.** TURN 단기 계정을 만드는 키 (32자 이상). TURN 서버와 같은 값 사용 |
 | `NPM_DB_PASSWORD`<br>`NPM_DB_ROOT_PASSWORD` | `docker-compose-static.yml` 참고 | **비밀 값.** 운영 서버의 Nginx Proxy Manager DB 비밀번호. DB를 처음 만들 때만 적용 |
@@ -216,10 +187,8 @@ openssl rand -hex 32   # TURN_SECRET
 
 ### API 키 발급
 
-- **Deepgram**: [콘솔](https://console.deepgram.com)에 로그인 → 프로젝트 선택 → Settings → API Keys → Create a New API Key
 - **OpenAI**: [API 키 페이지](https://platform.openai.com/api-keys)에 로그인 → Create new secret key
 - **NVIDIA** (OpenAI 대신 쓸 때): [build.nvidia.com](https://build.nvidia.com)에 로그인 → API Keys → Generate API Key
-- **ElevenLabs**: [API 키 페이지](https://elevenlabs.io/app/api/api-keys)에 로그인 → 키 생성 (권한을 제한할 때는 음성 합성, 음성(Voices) 읽기/쓰기 허용)
 
 키 전체는 만들 때 한 번만 보이니 바로 `.env`에 저장하세요.
 
@@ -246,7 +215,7 @@ GitHub Actions (ARM64) ── 이미지 빌드, 테스트 ──SSH──> 운�
 - PR에서는 빌드와 테스트만 실행
 - 새 컨테이너가 헬스체크를 통과해야 전환. 실패하면 이전 버전을 그대로 유지하고 Actions는 실패로 표시
 - 이미지는 커밋 SHA로 구분하고 현재와 직전 버전만 보관
-- 전환할 때 그 서비스의 연결은 끊기므로 통화가 없을 때 배포. API는 실시간 음성 인식, 시그널링은 진행 중인 통화, TURN은 중계 중인 통화가 끊김
+- 전환할 때 그 서비스의 연결은 끊기므로 통화가 없을 때 배포. API는 처리 중인 요청, 시그널링은 진행 중인 통화, TURN은 중계 중인 통화가 끊김
 
 운영 환경변수는 저장소의 Secrets와 Variables에서 전달합니다. 등록 방법, 되돌리기, 서버 설치는 [GitHub Actions 문서](service-setting/04_github-actions.md) 참고.
 
@@ -262,12 +231,9 @@ GitHub Actions (ARM64) ── 이미지 빌드, 테스트 ──SSH──> 운�
 | 데이터 검증, 설정 | Pydantic / pydantic-settings | 2.14.4 / 2.16.4 |
 | 인증 토큰 | PyJWT | 2.15.1 |
 | 통신 | websockets / HTTPX | 17.4 / 0.29.0 |
-| AI SDK | openai / elevenlabs | 3.76.1 / 2.86.0 |
-| 띄어쓰기 보정 | NumPy / PyKoSpacing 모델 | 2.6.0 / 0.5 |
+| AI SDK | openai | 3.76.1 |
 
 라이브러리를 추가하거나 바꿀 때는 `requirements.in`을 수정하고 `requirements.txt`를 다시 생성합니다. 생성 명령은 `requirements.in` 맨 위에 있습니다.
-
-PyKoSpacing 패키지에 필요한 TensorFlow가 Python 3.15를 지원하지 않아, [PyKoSpacing](https://github.com/haven-jeon/PyKoSpacing) 0.5의 모델만 가져와 `services/korean_spacing.py`에서 NumPy로 계산합니다. 모델(GPL-3.0)은 저장소에 넣지 않고, 고정된 커밋의 원본을 받아 SHA-256으로 확인합니다.
 
 ## 역할 분담
 
