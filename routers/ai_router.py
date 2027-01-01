@@ -3,7 +3,7 @@ import string
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Literal
 from collections.abc import AsyncIterator
@@ -17,6 +17,7 @@ from schemas.ai_schema import (
     CorrectSpeechRequest,
     CorrectSpeechResponse,
 )
+from services.ai_provider import AIError
 from services.ai_service import AIService
 from services.tts_service import ElevenTTSError, ElevenTTSService, ElevenVoiceNotFoundError
 from services.voice_ownership import VoiceLookupError, VoiceNotFoundError, voice_ownership
@@ -38,6 +39,22 @@ def _internal_error(name: str, e: Exception) -> HTTPException:
     return HTTPException(status_code=500, detail="AI 응답 생성 중 오류가 발생했습니다")
 
 
+AI_ERROR_MESSAGES = {
+    "ai_quota_exceeded": "AI 사용량을 모두 썼습니다",
+    "ai_rate_limited": "AI 요청이 몰리고 있습니다. 잠시 후 다시 시도해 주세요",
+    "ai_unavailable": "지금은 AI 기능을 쓸 수 없습니다",
+}
+
+
+def _ai_unavailable(e: AIError) -> JSONResponse:
+    """이 서버의 호출 횟수 제한(429)과 구분되도록 503으로 알린다. 원인은 ai_provider가 기록한다."""
+    return JSONResponse(
+        {"detail": AI_ERROR_MESSAGES[e.code], "code": e.code},
+        status_code=503,
+        headers={"Retry-After": str(e.retry_after_seconds)},
+    )
+
+
 @router.post(
     "/generate-response-static",
     response_model=GenerateResponseResponse,
@@ -47,7 +64,8 @@ def _internal_error(name: str, e: Exception) -> HTTPException:
     responses={
         400: api_docs.error(api_docs.BODY_UNREADABLE, "There was an error parsing the body"),
         413: api_docs.error(api_docs.TOO_LARGE, "요청 크기가 허용 범위를 넘었습니다"),
-        500: api_docs.error("OpenAI 호출에 실패했거나 결과 형식이 올바르지 않음", "AI 응답 생성 중 오류가 발생했습니다"),
+        500: api_docs.error("AI 결과의 형식이 올바르지 않음", "AI 응답 생성 중 오류가 발생했습니다"),
+        503: api_docs.ai_unavailable(),
         **api_docs.auth_errors(),
     },
 )
@@ -55,6 +73,8 @@ async def generate_response_static(request: GenerateResponseRequest):
     """상대방의 말과 대화 맥락에 맞는 답변 2개를 만들어 한 번에 반환합니다."""
     try:
         return await ai_service.generate_response(request)
+    except AIError as e:
+        return _ai_unavailable(e)
     except Exception as e:
         raise _internal_error("generate-response-static", e)
 
@@ -68,7 +88,8 @@ async def generate_response_static(request: GenerateResponseRequest):
     responses={
         400: api_docs.error(api_docs.BODY_UNREADABLE, "There was an error parsing the body"),
         413: api_docs.error(api_docs.TOO_LARGE, "요청 크기가 허용 범위를 넘었습니다"),
-        500: api_docs.error("OpenAI 호출에 실패함", "AI 응답 생성 중 오류가 발생했습니다"),
+        500: api_docs.error("응답을 시작하지 못함", "AI 응답 생성 중 오류가 발생했습니다"),
+        503: api_docs.ai_unavailable(),
         **api_docs.auth_errors(),
     },
 )
@@ -84,8 +105,10 @@ async def generate_response(request: GenerateResponseRequest):
     """
     stream = ai_service.generate_response_stream(request)
     try:
-        # 첫 조각은 OpenAI 연결 직후 나온다. 여기서 받아 두어야 연결 실패를 500으로 응답할 수 있다.
+        # 첫 조각은 AI가 첫 글자를 보낸 뒤 나온다. 여기서 받아 두어야 그 전의 실패를 상태 코드로 알릴 수 있다.
         first = await anext(stream)
+    except AIError as e:
+        return _ai_unavailable(e)
     except Exception as e:
         raise _internal_error("generate-response", e)
 
@@ -113,7 +136,8 @@ async def generate_response(request: GenerateResponseRequest):
     responses={
         400: api_docs.error(api_docs.BODY_UNREADABLE, "There was an error parsing the body"),
         413: api_docs.error(api_docs.TOO_LARGE, "요청 크기가 허용 범위를 넘었습니다"),
-        500: api_docs.error("OpenAI 호출에 실패했거나 결과 형식이 올바르지 않음", "AI 응답 생성 중 오류가 발생했습니다"),
+        500: api_docs.error("AI 결과의 형식이 올바르지 않음", "AI 응답 생성 중 오류가 발생했습니다"),
+        503: api_docs.ai_unavailable(),
         **api_docs.auth_errors(),
     },
 )
@@ -121,6 +145,8 @@ async def correct_speech(request: CorrectSpeechRequest):
     """발음이 부정확해 잘못 인식된 문장을 대화 맥락에 맞는 문장으로 고칩니다."""
     try:
         return await ai_service.correct_speech(request)
+    except AIError as e:
+        return _ai_unavailable(e)
     except Exception as e:
         raise _internal_error("correct-speech", e)
 

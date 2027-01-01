@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     # OpenAI 설정
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-6-luna"
+    # OpenAI와 호환되는 다른 서비스를 쓸 때만 바꾼다.
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+    # 위 서비스가 실패할 때 쓸 예비 서비스. 키와 모델을 모두 넣어야 켜지며, 대화 글이 이 서비스로도 전송된다.
+    OPENAI_FALLBACK_API_KEY: str = ""
+    OPENAI_FALLBACK_MODEL: str = ""
+    OPENAI_FALLBACK_BASE_URL: str = "https://api.openai.com/v1"
 
     # ElevenLabs 설정
     ELEVENLABS_API_KEY: str = ""

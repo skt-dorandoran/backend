@@ -14,7 +14,7 @@ from core import api_docs, auth
 from core.settings import Settings
 from routers import auth_router
 from schemas import stt_ws_schema
-from schemas.error_schema import ErrorResponse, UpstreamErrorResponse
+from schemas.error_schema import AIErrorResponse, ErrorResponse, UpstreamErrorResponse
 from services import crisis_service, stt_service
 from services.voice_ownership import VoiceLookupError, VoiceNotFoundError, voice_ownership
 
@@ -106,7 +106,7 @@ class OpenApiTest(unittest.TestCase):
             check(413, "post", path, **big)
         check(401, "post", correct, json={})
         check(422, "post", correct, None, json={}, headers=me)
-        check(500, "post", correct, json={"callId": "c", "rawText": "r"}, headers=me)
+        check(503, "post", correct, AIErrorResponse, json={"callId": "c", "rawText": "r"}, headers=me)
         check(400, "post", clone, headers=me, **not_audio)
         check(422, "post", clone, None, headers=me)
         check(400, "delete", "/api/v1/voice/bad", headers=me)
