@@ -8,10 +8,6 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 띄어쓰기 모델은 저장소에 없으므로 원본에서 받는다.
-COPY scripts/download_spacing_model.py scripts/
-RUN python scripts/download_spacing_model.py
-
 COPY . .
 
 RUN useradd --create-home --uid 10001 app

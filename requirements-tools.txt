@@ -1,5 +1,0 @@
-# tools/의 로컬 테스트 스크립트 전용 (서버 실행에는 필요 없음)
-# PyAudio는 빌드에 PortAudio가 필요하다. (macOS: brew install portaudio, Ubuntu: apt install portaudio19-dev)
--r requirements.txt
-PyAudio==0.2.14
-sounddevice==0.5.6

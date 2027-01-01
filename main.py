@@ -5,7 +5,7 @@ from core import api_docs
 from core.auth import AuthMiddleware, docs_auth
 from core.body_limit import BodySizeLimitMiddleware
 from core.settings import settings
-from routers import auth_router, stt_router, voice_router, ai_router, crisis_router, call_router
+from routers import auth_router, ai_router, crisis_router, call_router, not_provided_router
 
 app = FastAPI(
     title="T.mate API",
@@ -23,11 +23,10 @@ api_docs.install_openapi(app)
 # app.include_router(xxx_router.router)
 # 인증은 AuthMiddleware가 모든 경로에 적용하므로 라우터마다 따로 추가하지 않아도 된다.
 app.include_router(auth_router.router)
-app.include_router(stt_router.router)
-app.include_router(voice_router.router, dependencies=docs_auth)
 app.include_router(ai_router.router, dependencies=docs_auth)
 app.include_router(crisis_router.router, dependencies=docs_auth)
 app.include_router(call_router.router, dependencies=docs_auth)
+app.include_router(not_provided_router.router)
 
 # 설정값 출력 (디버깅용)
 # print(settings.ENV)
@@ -65,10 +64,6 @@ def main():
 
 # 테스트용 정적 파일 제공: 기존 @app.get("/") 대체
 # from fastapi.responses import FileResponse
-
-# @app.get("/")
-# async def get_test_page():
-#     return FileResponse("tools/index.html")
 
 # @app.get("/")
 # async def get_test_page():

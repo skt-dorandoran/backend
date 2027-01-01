@@ -15,14 +15,3 @@ class AIErrorResponse(ErrorResponse):
     code: Literal["ai_quota_exceeded", "ai_rate_limited", "ai_unavailable"] = Field(
         description="`ai_quota_exceeded`: 사용량을 다 씀, `ai_rate_limited`: 잠시 호출이 몰림, `ai_unavailable`: 그 밖의 이유"
     )
-
-
-class UpstreamErrorDetail(BaseModel):
-    message: str = Field(description="오류 설명")
-    status_code: int = Field(description="외부 서비스가 반환한 상태 코드")
-
-
-class UpstreamErrorResponse(BaseModel):
-    """음성 삭제를 ElevenLabs가 거부했을 때의 형식"""
-
-    detail: UpstreamErrorDetail
