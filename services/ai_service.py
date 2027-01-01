@@ -176,6 +176,7 @@ def _model_options(model: str, *, temperature: float) -> dict[str, Any]:
     - gpt-4 계열: 추론 모델이 아니므로 reasoning_effort를 보내지 않고 temperature를 쓴다.
     - 그 외(추론 모델): 통화 중 응답이 늦어지지 않도록 추론을 끈다. temperature는 추론 모델에서
       거부될 수 있어 보내지 않는다. "none"을 지원하지 않는 모델로는 바꿀 수 없다.
+    - "nvidia/..."처럼 OpenAI가 아닌 모델: 결과가 매번 달라지면 안 되는 발화 교정(0)에만 temperature를 보낸다.
     """
     if model.startswith("gpt-4"):
         return {"temperature": temperature}
