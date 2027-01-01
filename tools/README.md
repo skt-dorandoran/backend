@@ -156,6 +156,17 @@ python tools/test_openai_model.py
     - `--model`: 시험할 모델 (기본 `OPENAI_MODEL`의 값)
     - `--count`: 기능별 호출 횟수, 1~5 (기본 2)
 
+### eval_correction.py
+발화 교정이 시간, 숫자, 이름, 부정을 함부로 바꾸는지 실제 API로 잽니다. 문장 44개(`correction_cases.json`)는 모두 지어낸 것이라 실제 구음장애 발화의 성능은 아닙니다. **실제 요금이 발생합니다.** (한 번에 66회 호출, 2분 이상)
+```
+python tools/eval_correction.py --split dev
+```
+- 파라미터
+    - `--split`: `dev`는 지시문을 고칠 때, `test`는 마지막 비교에만 사용
+    - `--repeat`: 문장마다 반복할 횟수 (기본 3)
+    - `--out`: 결과를 저장할 파일
+    - `--rejudge`: 저장한 결과를 호출 없이 다시 판정
+
 ### index-2.html
 간이적인 프론트엔드로 로컬에서 사용자가 문장을 입력하여 openai의 응답 결과와 응답 시간을 확인합니다. 화면의 accessToken 칸에 [토큰](#인증)을 붙여 넣습니다.
 
