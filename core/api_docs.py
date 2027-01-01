@@ -9,7 +9,7 @@ from schemas.error_schema import AIErrorResponse, ErrorResponse
 DESCRIPTION = """
 ### 인증
 
-1. `POST /api/v1/auth/register`에 운영자에게 받은 접속 코드를 보내 토큰을 받습니다.
+1. `POST /api/v1/auth/register`를 본문 없이 호출해 토큰을 받습니다.
 2. 오른쪽 위 **Authorize**에 `accessToken` 값을 넣으면 이 화면에서 보내는 요청에 토큰이 붙습니다.
 
 자물쇠가 없는 API는 토큰 없이 호출할 수 있습니다. 로컬에서 `AUTH_ENABLED=false`로 띄운 서버는 토큰을 확인하지 않습니다.
@@ -21,7 +21,7 @@ DESCRIPTION = """
 
 TAGS = [
     {"name": "system", "description": "서버 상태 확인"},
-    {"name": "auth", "description": "접속 코드 등록과 토큰 갱신"},
+    {"name": "auth", "description": "기기 등록과 토큰 갱신"},
     {"name": "call", "description": "통화 연결에 쓰는 STUN, TURN 서버"},
     {"name": "ai", "description": "답변 추천, 발화 교정"},
 ]

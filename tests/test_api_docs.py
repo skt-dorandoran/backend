@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 # test_auth가 테스트용 환경변수를 지정하고 앱을 불러온다.
-from test_auth import CODE, app, bearer, signed
+from test_auth import app, bearer, signed
 from fastapi.testclient import TestClient
 
 from core import api_docs, auth
@@ -51,8 +51,7 @@ class OpenApiTest(unittest.TestCase):
         for name, path, op in operations():
             with self.subTest(name):
                 self.assertEqual(op["security"], [] if path in auth.PUBLIC_PATHS else [{"HTTPBearer": []}])
-                protected = path not in auth.PUBLIC_PATHS
-                self.assertEqual("401" in op["responses"], protected or path == auth.REGISTER_PATH)
+                self.assertEqual("401" in op["responses"], path not in auth.PUBLIC_PATHS)
 
     def test_media_types(self):
         ops = {op["operationId"]: op for _, _, op in operations()}
@@ -82,17 +81,15 @@ class OpenApiTest(unittest.TestCase):
                 else:
                     self.assertIsInstance(res.json()["detail"], list)
 
-        check(401, "post", register, json={"accessCode": "wrong"})
-        check(422, "post", register, None, json={})
+        check(400, "post", correct, **broken)
         for path in (register, correct):
-            check(400, "post", path, **broken)
             check(413, "post", path, **big)
         check(401, "post", correct, json={})
         check(422, "post", correct, None, json={}, headers=me)
         check(503, "post", correct, AIErrorResponse, json={"callId": "c", "rawText": "r"}, headers=me)
         with patch("core.auth.RateLimiter.hit", return_value=3):
             check(429, "post", correct, json={}, headers=me)
-            check(429, "post", register, json={"accessCode": CODE})
+            check(429, "post", register)
 
     def test_docs_switch(self):
         for local, value, expected in ((True, None, True), (False, None, False), (True, False, False), (False, True, True)):

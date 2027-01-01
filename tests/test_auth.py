@@ -11,13 +11,11 @@ from unittest.mock import patch
 
 # 설정은 import할 때 읽으므로 먼저 지정한다. ENV가 local이 아니면 .env를 읽지 않는다.
 SECRET = "test-secret-" + "x" * 32
-CODE = "test-code-0001"
 os.environ.update(
     ENV="test",
     API_DOCS_ENABLED="true",
     AUTH_ENABLED="true",
     AUTH_SECRET=SECRET,
-    AUTH_ACCESS_CODES=f"{CODE}, test-code-0002",
     # 실수로라도 실제 키로 외부 API를 부르지 않도록 비운다.
     OPENAI_API_KEY="",
 )
@@ -70,7 +68,7 @@ class AuthTest(unittest.TestCase):
         self.client = TestClient(app)
 
     def register(self) -> str:
-        res = self.client.post("/api/v1/auth/register", json={"accessCode": CODE})
+        res = self.client.post("/api/v1/auth/register")
         self.assertEqual(res.status_code, 200)
         return res.json()["accessToken"]
 
@@ -109,16 +107,17 @@ class AuthTest(unittest.TestCase):
         self.assertEqual(self.client.get("/").status_code, 200)
 
     def test_register(self):
-        res = self.client.post("/api/v1/auth/register", json={"accessCode": "test-code-0002"})
-        body = res.json()
+        body = self.client.post("/api/v1/auth/register").json()
         self.assertEqual(set(body), {"accessToken", "tokenType", "expiresIn"})
         self.assertEqual((body["tokenType"], body["expiresIn"]), ("Bearer", 90 * 24 * 60 * 60))
         first, second = (auth.verify_access_token(self.register()) for _ in range(2))
         self.assertNotEqual(first, second)
-        for code in ("wrong-code-0001", CODE + ",test-code-0002", "한글코드"):
-            res = self.client.post("/api/v1/auth/register", json={"accessCode": code})
-            self.assertEqual(res.status_code, 401)
-            self.assertIn("detail", res.json())
+        # 본문은 읽지 않으므로 무엇을 보내도 등록된다.
+        for body in ({"json": {}}, {"json": {"accessCode": "한글코드"}}, {"json": {"accessCode": ""}}, {"content": b"\xff{"}):
+            with self.subTest(body=body):
+                res = self.client.post("/api/v1/auth/register", **body)
+                self.assertEqual(res.status_code, 200)
+                self.assertTrue(auth.verify_access_token(res.json()["accessToken"]))
 
     def test_refresh_keeps_device(self):
         token = self.register()
@@ -184,16 +183,15 @@ class AuthTest(unittest.TestCase):
             # 신뢰하지 않는 곳에서 보낸 X-Forwarded-For로 제한을 피할 수 없어야 한다.
             return client.post(
                 "/api/v1/auth/register",
-                json={"accessCode": "wrong-code-0001"},
                 headers={"X-Forwarded-For": os.urandom(4).hex()},
             )
 
-        self.assertEqual([attempt("10.0.0.1").status_code for _ in range(11)], [401] * 10 + [429])
+        self.assertEqual([attempt("10.0.0.1").status_code for _ in range(11)], [200] * 10 + [429])
         self.assertGreater(int(attempt("10.0.0.1").headers["retry-after"]), 0)
-        self.assertEqual([attempt(f"2001:db8::{i}").status_code for i in range(1, 12)], [401] * 10 + [429])
+        self.assertEqual([attempt(f"2001:db8::{i}").status_code for i in range(1, 12)], [200] * 10 + [429])
         # IP를 바꿔도 전체 횟수를 넘으면 막힌다.
         codes = [attempt(f"10.0.1.{i}").status_code for i in range(81)]
-        self.assertEqual(codes, [401] * 80 + [429])
+        self.assertEqual(codes, [200] * 80 + [429])
 
     def test_device_limit(self):
         # 실행이 느려도 그사이 횟수가 다시 채워지지 않도록 시각을 고정한다.
@@ -235,8 +233,6 @@ class AuthTest(unittest.TestCase):
         check(local=True, AUTH_ENABLED=False)
         for name, values in {
             "AUTH_SECRET": {"AUTH_SECRET": "short-value"},
-            "AUTH_ACCESS_CODES": {"AUTH_ACCESS_CODES": " , "},
-            "AUTH_ACCESS_CODES ": {"AUTH_ACCESS_CODES": f"{CODE},short"},
             "AUTH_ENABLED": {"AUTH_ENABLED": False},
         }.items():
             with self.subTest(name), self.assertRaises(RuntimeError) as caught:

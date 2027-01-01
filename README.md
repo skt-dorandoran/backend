@@ -52,7 +52,7 @@ HTTP API의 요청, 응답, 오류 형식은 서버 실행 후 아래 주소에�
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
 | GET | `/` | 서버 동작 확인 |
-| POST | `/api/v1/auth/register` | 접속 코드로 토큰 발급 |
+| POST | `/api/v1/auth/register` | 기기 등록과 토큰 발급 |
 | POST | `/api/v1/auth/refresh` | 토큰 갱신 |
 | GET | `/api/v1/call/ice-servers` | 통화용 STUN, TURN 서버와 1시간짜리 TURN 계정 발급 |
 | POST | `/api/v1/ai/generate-response` | 답변 추천 (JSON을 나눠서 전송) |
@@ -70,9 +70,8 @@ HTTP API의 요청, 응답, 오류 형식은 서버 실행 후 아래 주소에�
 
 `/`, API 문서, 등록 API를 뺀 모든 HTTP와 WebSocket 요청에 `Authorization: Bearer <토큰>` 헤더가 필요합니다.
 
-1. 운영자가 접속 코드를 정해 `AUTH_ACCESS_CODES`에 넣고 사용자에게 전달
-2. 앱이 `POST /api/v1/auth/register`에 `{"accessCode": "..."}`를 보내 토큰 발급. 등록할 때마다 새 기기 ID가 토큰에 들어감
-3. 토큰 유효 기간은 90일. 만료 전에 `POST /api/v1/auth/refresh`를 호출하면 같은 기기 ID로 새 토큰 발급
+1. 앱이 처음 켜질 때 `POST /api/v1/auth/register`를 호출해 토큰 발급. 본문은 필요 없고, 등록할 때마다 새 기기 ID가 토큰에 들어감
+2. 토큰 유효 기간은 90일. 만료 전에 `POST /api/v1/auth/refresh`를 호출하면 같은 기기 ID로 새 토큰 발급
 
 오류 응답
 
@@ -89,7 +88,9 @@ HTTP API의 요청, 응답, 오류 형식은 서버 실행 후 아래 주소에�
 
 횟수는 프로세스 메모리에서 셉니다. Uvicorn 워커나 서버를 늘리면 각자 따로 세므로 Redis 같은 공용 저장소로 바꿔야 합니다.
 
-접속 코드를 바꿔도 이미 발급한 토큰은 만료될 때까지 유효합니다. 전부 무효로 만들려면 `AUTH_SECRET`을 바꾸면 되는데, 모든 기기가 다시 등록해야 합니다.
+토큰은 누구나 받을 수 있으므로 사용자를 가려내는 용도가 아닙니다. 기기별 호출 횟수를 세고, 시그널링과 TURN에서 기기를 구분하는 데 씁니다.
+
+발급한 토큰을 전부 무효로 만들려면 `AUTH_SECRET`을 바꿉니다. 그러면 모든 기기가 다시 등록해야 합니다.
 
 ### 발화 교정이 내용을 바꾸지 않게 하는 방법
 
@@ -115,9 +116,9 @@ HTTP API의 요청, 응답, 오류 형식은 서버 실행 후 아래 주소에�
 
 ## 구동
 
-먼저 환경변수 파일을 만들고 [인증 값과 API 키](#환경변수)를 채웁니다.
+먼저 환경변수 파일을 만들고 [비밀 값과 API 키](#환경변수)를 채웁니다.
 
-- 인증 값(`AUTH_SECRET`, `AUTH_ACCESS_CODES`)이 없으면 서버가 뜨지 않음
+- `AUTH_SECRET`이 없으면 서버가 뜨지 않음
 - API 키는 비어 있어도 서버는 뜨지만 해당 기능에서 오류 발생
 
 ```bash
@@ -160,7 +161,6 @@ python -m unittest discover -s tests
 | `ENV` | `local` | 비어 있거나 `local`이면 `.env` 사용. 운영 배포는 `production` |
 | `HOST_PORT` | `8000` | Docker Compose로 띄울 때 여는 포트 |
 | `AUTH_SECRET` | 없음 | **비밀 값, 필수.** 토큰 서명 키 (32바이트 이상) |
-| `AUTH_ACCESS_CODES` | 없음 | **비밀 값, 필수.** 앱에 입력할 접속 코드 (12자 이상, 쉼표로 구분) |
 | `AUTH_ENABLED` | `true` | `false`면 인증 해제. `ENV`가 `local`일 때만 가능 |
 | `TRUSTED_PROXY_HOST` | 없음 | `X-Forwarded-For` 헤더를 믿을 프록시의 호스트 이름. 등록 횟수 제한에 쓰는 사용자 IP를 확인하는 용도. 운영 배포 때는 `npm`(Nginx Proxy Manager 컨테이너)이 자동으로 들어가며, 컨테이너의 IP가 바뀌어도 이름으로 다시 찾음 |
 | `API_DOCS_ENABLED` | 로컬 `true`, 그 외 `false` | API 문서 화면을 열지 여부 |
@@ -175,11 +175,10 @@ python -m unittest discover -s tests
 | `TURN_SECRET` | 없음 | **비밀 값.** TURN 단기 계정을 만드는 키 (32자 이상). TURN 서버와 같은 값 사용 |
 | `NPM_DB_PASSWORD`<br>`NPM_DB_ROOT_PASSWORD` | `docker-compose-static.yml` 참고 | **비밀 값.** 운영 서버의 Nginx Proxy Manager DB 비밀번호. DB를 처음 만들 때만 적용 |
 
-### 인증 값 생성
+### 비밀 값 생성
 
 ```bash
 openssl rand -hex 32   # AUTH_SECRET
-openssl rand -hex 6    # AUTH_ACCESS_CODES (사용자나 그룹마다 하나씩 만들어 쉼표로 연결)
 openssl rand -hex 32   # TURN_SECRET
 ```
 
