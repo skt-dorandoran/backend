@@ -17,6 +17,7 @@ from schemas.ai_schema import (
     CorrectSpeechResponse,
 )
 from services.ai_provider import UNAVAILABLE, AIError, AIProvider
+from services.correction_guard import is_safe
 
 logger = logging.getLogger(__name__)
 
@@ -52,32 +53,49 @@ SYSTEM_PROMPT = """
 """
 
 CORRECT_SPEECH_SYSTEM_PROMPT = """
-당신은 구음장애(조음장애) 사용자의 불명확한 발음을 교정하는 전문 어시스턴트입니다.
-WhisperX STT가 인식한 깨진 텍스트를 대화 맥락을 참고하여 원래 의도한 자연스러운 한국어 문장으로 복원합니다.
+당신은 발음이 부정확한 사용자의 말을 받아쓴 글을 바로잡는 도우미입니다.
+받아쓴 글은 소리가 빠지거나 비슷한 소리로 바뀌어 있습니다. 사용자가 실제로 한 말을 소리에 맞게 되살립니다.
+교정한 문장은 통화 상대에게 그대로 전달됩니다. 틀린 시간이나 숫자를 전하는 것은 깨진 글을 그대로 두는 것보다 훨씬 나쁩니다.
 
-# 교정 원칙
-- 대화 맥락(conversationHistory)을 반드시 참고하여 문맥에 맞는 문장으로 교정
-- 원본 텍스트의 발음 패턴을 분석하여 가장 가능성 높은 문장을 추론
-- 교정된 문장은 자연스러운 한국어 구어체여야 함
-- 원본과 큰 차이가 없으면 그대로 유지
-- confidence는 교정 결과에 대한 신뢰도 (0.0~1.0)
-  - 1.0: 확실한 교정
-  - 0.7~0.9: 높은 확신
-  - 0.4~0.6: 중간 확신 (여러 해석 가능)
-  - 0.0~0.3: 낮은 확신 (추측에 가까움)
+# 교정 방법
+- 받아쓴 글을 앞에서부터 한 어절씩, 소리가 가장 비슷한 말로 바꿉니다. 빠진 받침이나 바뀐 자음을 채우는 정도로만 고칩니다.
+- 어절을 빼거나 더하지 않고, 어순과 말투를 유지합니다.
+- 이미 뜻이 통하는 말은 그대로 둡니다.
+
+# 바꾸면 안 되는 것
+- 시각, 오전/오후, 날짜, 요일, 금액, 전화번호, 개수, 사람과 장소 이름, "안"/"못"/"아니" 같은 부정
+- 이런 말이 또렷이 적혀 있으면 상대방의 말과 달라도 그대로 둡니다. 사용자는 상대방과 다른 답을 할 수 있습니다.
+- 깨져 있으면 소리가 비슷한 말로만 되살립니다. 어떤 값인지 확실하지 않으면 그 부분은 받아쓴 그대로 둡니다.
+- 받아쓴 글에 없는 시간, 숫자, 이름을 넣지 않습니다.
+
+# 대화 맥락
+- 소리가 비슷한 후보가 여러 개일 때 고르는 데만 씁니다.
+- 상대방의 말을 옮겨 적거나, 상대방의 질문에 대신 답하지 않습니다.
+- 소리만으로 무슨 말인지 알 수 없으면 받아쓴 글을 그대로 돌려줍니다.
+
+# 예시
+- 상대방 "어제 뭐 했어?" / 받아쓴 글 "치구르 마나써" → "친구를 만났어"
+- 상대방 "버스로 오세요?" / 받아쓴 글 "지하처로 가요" → "지하철로 가요"
+- 상대방 "어디가 아프세요?" / 받아쓴 글 "크으 다므 스흐" → "크으 다므 스흐"
+
+# confidence
+- 0.9 이상: 모든 어절을 소리만으로 확실히 알 수 있음
+- 0.6~0.8: 일부 어절을 맥락으로 골랐음
+- 0.5 이하: 시간, 숫자, 이름, 부정 중 하나라도 확실하지 않음
+- 0.2 이하: 무슨 말인지 알 수 없어 그대로 둠
 
 반드시 JSON 형식으로만 응답하세요.
 """
 
 CORRECT_SPEECH_USER_TEMPLATE = """
-# 대화 맥락
+# 대화 맥락 (참고만)
 {conversation_context}
 
-# STT 인식 결과 (교정 대상)
+# 받아쓴 글 (교정 대상)
 "{raw_text}"
 
 # 요청
-위 STT 결과를 대화 맥락을 참고하여 원래 의도한 자연스러운 한국어 문장으로 교정해주세요.
+받아쓴 글을 소리에 맞게 교정해주세요. 확실하지 않은 부분은 그대로 둡니다.
 
 JSON 형식:
 {{
@@ -158,9 +176,12 @@ def _model_options(model: str, *, temperature: float) -> dict[str, Any]:
     - gpt-4 계열: 추론 모델이 아니므로 reasoning_effort를 보내지 않고 temperature를 쓴다.
     - 그 외(추론 모델): 통화 중 응답이 늦어지지 않도록 추론을 끈다. temperature는 추론 모델에서
       거부될 수 있어 보내지 않는다. "none"을 지원하지 않는 모델로는 바꿀 수 없다.
+    - "nvidia/..."처럼 OpenAI가 아닌 모델: 결과가 매번 달라지면 안 되는 발화 교정(0)에만 temperature를 보낸다.
     """
     if model.startswith("gpt-4"):
         return {"temperature": temperature}
+    if temperature == 0 and "/" in model:
+        return {"reasoning_effort": "none", "temperature": 0}
     return {"reasoning_effort": "none"}
 
 
@@ -391,7 +412,7 @@ class AIService:
                 {"role": "user", "content": user_prompt},
             ],
             response_format=CORRECTION_FORMAT,
-            temperature=0.3,
+            temperature=0,
             max_completion_tokens=300,
         )
 
@@ -399,6 +420,10 @@ class AIService:
 
         corrected_text = raw.get("correctedText", request.rawText)
         confidence = max(0.0, min(1.0, float(raw.get("confidence", 0.0))))
+        if not is_safe(request.rawText, corrected_text):
+            # 앱은 신뢰도를 보지 않으므로, 낮추기만 하지 않고 받아쓴 글을 돌려준다.
+            logger.info("발화 교정 결과를 쓰지 않음: 시간, 숫자, 부정이 바뀌었거나 다른 문장임")
+            corrected_text, confidence = request.rawText, min(confidence, 0.2)
 
         processing_time = int((time.time() - start_time) * 1000)
 

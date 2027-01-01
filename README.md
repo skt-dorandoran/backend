@@ -40,7 +40,7 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | `signaling/` | [통화 시그널링 서버](signaling/README.md) (Node.js) |
 | `turn/` | TURN, STUN 서버 설정과 시험 (coturn) |
 | `scripts/` | 띄어쓰기 모델 다운로드 |
-| `tests/` | 인증, 클라이언트 IP, TURN 계정, API 문서, 띄어쓰기, AI 오류 처리 자동 테스트 |
+| `tests/` | 인증, 클라이언트 IP, TURN 계정, API 문서, 띄어쓰기, AI 오류 처리, 교정 결과 확인 자동 테스트 |
 | `deploy/` | 운영 서버의 배포 스크립트 |
 | `tools/` | [로컬 테스트 스크립트](tools/README.md) |
 | `service-setting/` | 서버 구축 문서 |
@@ -105,6 +105,12 @@ HTTP API의 요청, 응답, 오류 형식은 서버 실행 후 아래 주소에�
 횟수는 프로세스 메모리에서 셉니다. Uvicorn 워커나 서버를 늘리면 각자 따로 세므로 Redis 같은 공용 저장소로 바꿔야 합니다.
 
 접속 코드를 바꿔도 이미 발급한 토큰은 만료될 때까지 유효합니다. 전부 무효로 만들려면 `AUTH_SECRET`을 바꾸면 되는데, 모든 기기가 다시 등록해야 하고 기존 음성 모델도 쓸 수 없게 됩니다.
+
+### 발화 교정이 내용을 바꾸지 않게 하는 방법
+
+교정한 문장이 시간, 숫자, 요일, 부정("안", "못")을 바꿨거나 받아쓴 글과 소리가 많이 다르면, 서버는 교정 결과 대신 받아쓴 글을 `correctedText`로 돌려주고 `confidence`를 0.2 이하로 낮춥니다(`services/correction_guard.py`). "오우"를 "오후"로 되살리는 것처럼 소리가 비슷하면 받아들입니다. 사람과 장소 이름은 따로 확인하지 않습니다.
+
+지시문이나 모델을 바꿀 때는 [교정 평가](tools/README.md#eval_correctionpy)로 전후를 비교하세요.
 
 ### 외부 AI를 쓸 수 없을 때
 
