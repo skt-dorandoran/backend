@@ -27,4 +27,9 @@ for service in api signaling turn; do
   [[ "$(run "deploy $service $tag" "LD_PRELOAD=x")" == *"허용하지 않는 환경변수"* ]] || { echo "$service: 다른 이름을 받음"; exit 1; }
 done
 [[ "$(run "deploy signaling $tag" "OPENAI_API_KEY=x")" == *"허용하지 않는 환경변수"* ]]
+
+# API 워크플로가 보내는 이름을 서버 스크립트가 모두 받는다.
+names="$(sed -n '/send-image.sh api/,/^$/p' ../.github/workflows/deploy-api.yml | grep -oE '[A-Z][A-Z_]+[A-Z]' | grep -v '^TAG$')"
+grep -qx OPENAI_BASE_URL <<<"$names"
+[[ "$(run "deploy api $tag" "$(sed 's/$/=/' <<<"$names")"$'\n---')" == *"비어 있습니다"* ]] || { echo "api: 워크플로의 환경변수를 거절함"; exit 1; }
 echo "명령 확인 통과"
