@@ -63,7 +63,10 @@ GitHub Actions를 통한 규칙 기반 자동 배포
 
 - Secrets: `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `ELEVENLABS_API_KEY` (발급 방법: [README](../README.md#api-키-발급))
 - Variables: `TURN_HOST` (공인 IP를 가리키는 도메인. 운영은 `rigizer.duckdns.org`)
-- Variables (없으면 코드 기본값): `DEEPGRAM_MODEL`, `DEEPGRAM_LANGUAGE`, `DEEPGRAM_ENDPOINTING_MS`, `OPENAI_MODEL`, `ELEVENLABS_TTS_MODEL_ID`, `ELEVENLABS_BASE_URL`
+- Variables (없으면 코드 기본값): `DEEPGRAM_MODEL`, `DEEPGRAM_LANGUAGE`, `DEEPGRAM_ENDPOINTING_MS`, `OPENAI_MODEL`, `OPENAI_BASE_URL`, `ELEVENLABS_TTS_MODEL_ID`, `ELEVENLABS_BASE_URL`
+- 예비 AI 서비스 (없으면 사용 안 함): Secret `OPENAI_FALLBACK_API_KEY`, Variables `OPENAI_FALLBACK_MODEL`, `OPENAI_FALLBACK_BASE_URL`
+
+같은 이름의 Secret이 `production` 환경에도 있으면 그 값을 씁니다. 현재 `OPENAI_API_KEY`는 `production`에 등록한 NVIDIA 키입니다.
 
 값을 바꾼 뒤에는 `Actions` - 해당 워크플로 - `Run workflow`로 다시 배포해야 적용됩니다. 두 서비스가 같은 값을 쓰는 `AUTH_SECRET`(API, 시그널링)과 `TURN_SECRET`(API, TURN)은 둘 다 다시 배포합니다. `SERVER_*` Secrets와 `APP_DIR` 등 나머지 Variables는 이전 서버용이며 사용하지 않습니다.
 

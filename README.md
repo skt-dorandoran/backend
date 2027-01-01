@@ -40,7 +40,7 @@ Android 앱 ── HTTPS / WSS ──> Nginx Proxy Manager ──> FastAPI (이 
 | `signaling/` | [통화 시그널링 서버](signaling/README.md) (Node.js) |
 | `turn/` | TURN, STUN 서버 설정과 시험 (coturn) |
 | `scripts/` | 띄어쓰기 모델 다운로드 |
-| `tests/` | 인증, 클라이언트 IP, TURN 계정, API 문서, 띄어쓰기 자동 테스트 |
+| `tests/` | 인증, 클라이언트 IP, TURN 계정, API 문서, 띄어쓰기, AI 오류 처리 자동 테스트 |
 | `deploy/` | 운영 서버의 배포 스크립트 |
 | `tools/` | [로컬 테스트 스크립트](tools/README.md) |
 | `service-setting/` | 서버 구축 문서 |
@@ -105,6 +105,22 @@ HTTP API의 요청, 응답, 오류 형식은 서버 실행 후 아래 주소에�
 횟수는 프로세스 메모리에서 셉니다. Uvicorn 워커나 서버를 늘리면 각자 따로 세므로 Redis 같은 공용 저장소로 바꿔야 합니다.
 
 접속 코드를 바꿔도 이미 발급한 토큰은 만료될 때까지 유효합니다. 전부 무효로 만들려면 `AUTH_SECRET`을 바꾸면 되는데, 모든 기기가 다시 등록해야 하고 기존 음성 모델도 쓸 수 없게 됩니다.
+
+### 외부 AI를 쓸 수 없을 때
+
+답변 추천과 발화 교정은 외부 AI가 실패하면 503과 `{"detail": "...", "code": "..."}`, `Retry-After` 헤더로 응답합니다. 429는 이 서버의 호출 횟수 제한에만 씁니다.
+
+| `code` | 원인 | 처리 |
+| --- | --- | --- |
+| `ai_quota_exceeded` | 사용량이나 크레딧을 다 씀 (402, `insufficient_quota`) | 10분 동안 외부 호출을 멈춤 |
+| `ai_unavailable` | 키 거부 (401, 403) | 10분 동안 외부 호출을 멈춤 |
+| `ai_unavailable` | 시간 초과, 연결 실패, 5xx 등 | 한 번만 다시 시도 |
+| `ai_rate_limited` | 잠깐 호출이 몰림 (429) | 1초 안에 가능하면 한 번만 다시 시도 |
+
+- 외부 서비스가 `Retry-After`를 주면 그 시간을 따름
+- 멈춘 시간이 지나면 요청 하나로 확인하고, 성공하면 저절로 재개
+- 한 번에 6초, 다시 시도해도 13초 안에 끝남 (앱은 교정 15초, 추천 20초까지 기다림)
+- 사용량 소진과 키 거부는 서버 로그에 `ERROR`로 한 번 남음: `docker logs tmate-api 2>&1 | grep -E 'AI (사용량|키|호출)'`
 
 ### 실시간 음성 인식
 
@@ -172,6 +188,9 @@ python -m unittest discover -s tests
 | `DEEPGRAM_ENDPOINTING_MS` | `300` | 문장이 끝났다고 판단하는 침묵 시간 (ms) |
 | `OPENAI_API_KEY` | 없음 | **비밀 값.** 답변 추천, 발화 교정에 필요 |
 | `OPENAI_MODEL` | `gpt-6-luna` | 텍스트 생성 모델. Structured Outputs 지원 필수, 추론 모델이면 `reasoning_effort`의 `none`도 지원 필요 |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI와 호환되는 다른 서비스를 쓸 때의 주소. [NVIDIA 사용](#nvidia-api-사용) 참고 |
+| `OPENAI_FALLBACK_API_KEY`<br>`OPENAI_FALLBACK_MODEL` | 없음 | 위 서비스가 실패할 때 쓸 예비 서비스의 **비밀 값**과 모델. 둘 다 넣어야 켜지며, 켜면 대화 글이 이 서비스로도 전송됨 |
+| `OPENAI_FALLBACK_BASE_URL` | `https://api.openai.com/v1` | 예비 서비스의 주소 |
 | `ELEVENLABS_API_KEY` | 없음 | **비밀 값.** 음성 클론, 음성 합성에 필요 |
 | `ELEVENLABS_TTS_MODEL_ID` | `eleven_multilingual_v2` | 음성 합성 모델 |
 | `ELEVENLABS_BASE_URL` | `https://api.elevenlabs.io` | ElevenLabs API 주소 |
@@ -193,9 +212,22 @@ openssl rand -hex 32   # TURN_SECRET
 
 - **Deepgram**: [콘솔](https://console.deepgram.com)에 로그인 → 프로젝트 선택 → Settings → API Keys → Create a New API Key
 - **OpenAI**: [API 키 페이지](https://platform.openai.com/api-keys)에 로그인 → Create new secret key
+- **NVIDIA** (OpenAI 대신 쓸 때): [build.nvidia.com](https://build.nvidia.com)에 로그인 → API Keys → Generate API Key
 - **ElevenLabs**: [API 키 페이지](https://elevenlabs.io/app/api/api-keys)에 로그인 → 키 생성 (권한을 제한할 때는 음성 합성, 음성(Voices) 읽기/쓰기 허용)
 
 키 전체는 만들 때 한 번만 보이니 바로 `.env`에 저장하세요.
+
+### NVIDIA API 사용
+
+답변 추천과 발화 교정은 OpenAI 대신 NVIDIA API로도 동작합니다. 현재 운영 서버의 설정입니다.
+
+```
+OPENAI_API_KEY=(NVIDIA 키)
+OPENAI_BASE_URL=https://integrate.api.nvidia.com/v1
+OPENAI_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
+```
+
+무료 키는 시험용입니다. [약관](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)에 따라 운영 서비스에 쓰거나 개인정보, 건강정보를 입력할 수 없고, 입력과 출력이 기록되어 NVIDIA의 AI 개선에 쓰일 수 있습니다. 지금은 개발자 본인의 시험에만 쓰며, 다른 사람에게 앱을 배포하기 전에 정식 구독이나 다른 서비스로 바꿔야 합니다.
 
 ## 배포
 
@@ -212,7 +244,7 @@ GitHub Actions (ARM64) ── 이미지 빌드, 테스트 ──SSH──> 운�
 
 운영 환경변수는 저장소의 Secrets와 Variables에서 전달합니다. 등록 방법, 되돌리기, 서버 설치는 [GitHub Actions 문서](service-setting/04_github-actions.md) 참고.
 
-- 답변 추천과 발화 교정 모델을 바꿀 때는 Variables에 `OPENAI_MODEL` 등록 후 재배포
+- 답변 추천과 발화 교정 모델을 바꿀 때는 Variables에 `OPENAI_MODEL`(다른 서비스면 `OPENAI_BASE_URL`도) 등록 후 재배포
 - 배포 문서에 없는 환경변수는 전달되지 않고 기본값으로 동작
 
 ## 라이브러리
