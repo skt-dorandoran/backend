@@ -4,14 +4,9 @@ fastapi
 uvicorn
 websockets
 httpx
-python-multipart
 pydantic
 pydantic-settings
 pyjwt>=2.15.1
 python-dotenv
 tzdata
 openai
-elevenlabs
-
-# 한국어 띄어쓰기 보정
-numpy

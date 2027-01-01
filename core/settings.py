@@ -1,7 +1,6 @@
 import os
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pathlib import Path
 
 def is_local() -> bool:
     """로컬 환경인지 확인"""
@@ -25,12 +24,6 @@ class Settings(BaseSettings):
     # ENV의 기본값을 동적으로 설정
     ENV: str = os.getenv("ENV") or "local"
     
-    # Deepgram 설정
-    DEEPGRAM_API_KEY: str = ""
-    DEEPGRAM_MODEL: str = "nova-3"
-    DEEPGRAM_LANGUAGE: str = "ko"
-    DEEPGRAM_ENDPOINTING_MS: int = 300
-
     # OpenAI 설정
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-6-luna"
@@ -41,11 +34,6 @@ class Settings(BaseSettings):
     OPENAI_FALLBACK_MODEL: str = ""
     OPENAI_FALLBACK_BASE_URL: str = "https://api.openai.com/v1"
 
-    # ElevenLabs 설정
-    ELEVENLABS_API_KEY: str = ""
-    ELEVENLABS_TTS_MODEL_ID: str = "eleven_multilingual_v2"
-    ELEVENLABS_BASE_URL: str = "https://api.elevenlabs.io"
-
     # 다른 출처의 웹페이지에서 API를 부를 때만 필요 (쉼표로 구분, 비우면 허용 안 함)
     CORS_ALLOW_ORIGINS: str = ""
 
@@ -54,9 +42,6 @@ class Settings(BaseSettings):
 
     # 업로드 요청 하나의 최대 크기 (MB)
     MAX_UPLOAD_MB: int = 50
-
-    # 파일 업로드 디렉토리
-    UPLOAD_DIR: Path = Path("uploads/voice_samples")
 
     # API 문서 화면(/docs, /redoc, /openapi.json). 비우면 로컬에서만 켠다.
     API_DOCS_ENABLED: bool | None = None
@@ -79,16 +64,6 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,  # 설정 오류 메시지에 비밀 값이 찍히지 않게 한다
     )
 
-    @field_validator("ELEVENLABS_BASE_URL")
-    @classmethod
-    def _normalize_base_url(cls, value: str) -> str:
-        value = value.strip().rstrip("/")
-        if not value:
-            return "https://api.elevenlabs.io"
-        if not value.startswith(("http://", "https://")):
-            value = f"https://{value}"
-        return value
-
     @property
     def docs_enabled(self) -> bool:
         return is_local() if self.API_DOCS_ENABLED is None else self.API_DOCS_ENABLED
@@ -101,6 +76,4 @@ settings = Settings()
 
 # 디버깅용 출력
 # print(f"📍 현재 환경: {settings.ENV}")
-# print(f"🔑 DEEPGRAM_API_KEY 설정됨: {bool(settings.DEEPGRAM_API_KEY)}")
 # print(f"🔑 OPENAI_API_KEY 설정됨: {bool(settings.OPENAI_API_KEY)}")
-# print(f"🔑 ELEVENLABS_API_KEY 설정됨: {bool(settings.ELEVENLABS_API_KEY)}")

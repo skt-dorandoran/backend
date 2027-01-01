@@ -6,8 +6,6 @@ from fastapi import FastAPI
 
 from schemas.error_schema import AIErrorResponse, ErrorResponse
 
-WEBSOCKET_DOC_URL = "https://github.com/skt-dorandoran/backend/blob/develop/docs/websocket.md"
-
 DESCRIPTION = """
 ### 인증
 
@@ -18,23 +16,14 @@ DESCRIPTION = """
 
 ### 오류
 
-오류 본문은 `{"detail": "설명"}`입니다. 요청 형식이 틀린 422는 `detail`이 목록이고, 외부 AI를 쓸 수 없는 503에는 `code`가 더 있으며, 음성 모델 삭제를 ElevenLabs가 거부한 502는 객체입니다.
+오류 본문은 `{"detail": "설명"}`입니다. 요청 형식이 틀린 422는 `detail`이 목록이고, 외부 AI를 쓸 수 없는 503에는 `code`가 더 있습니다.
 """
 
 TAGS = [
     {"name": "system", "description": "서버 상태 확인"},
     {"name": "auth", "description": "접속 코드 등록과 토큰 갱신"},
-    {
-        "name": "speech",
-        "description": (
-            "음성 인식. 통화 중 실시간 인식은 WebSocket `/api/v1/speech/transcribe/ws`를 씁니다. "
-            "OpenAPI로 표현할 수 없어 아래 목록에는 나오지 않으며, 연결 방법과 메시지 형식은 외부 문서에 있습니다."
-        ),
-        "externalDocs": {"description": "실시간 음성 인식 WebSocket 문서", "url": WEBSOCKET_DOC_URL},
-    },
     {"name": "call", "description": "통화 연결에 쓰는 STUN, TURN 서버"},
-    {"name": "ai", "description": "답변 추천, 발화 교정, 음성 합성"},
-    {"name": "voice", "description": "음성 클론 생성과 삭제. 음성 모델은 만든 기기만 쓰고 지울 수 있습니다."},
+    {"name": "ai", "description": "답변 추천, 발화 교정"},
 ]
 
 LICENSE = {"name": "GPL-3.0", "url": "https://www.gnu.org/licenses/gpl-3.0.html"}
@@ -47,7 +36,6 @@ _WWW_AUTHENTICATE = {"WWW-Authenticate": {"description": "`Bearer`", "schema": {
 
 BODY_UNREADABLE = "본문을 읽을 수 없음"
 TOO_LARGE = "요청 본문이 1MB를 넘음"
-UPLOAD_TOO_LARGE = "요청 전체 크기가 `MAX_UPLOAD_MB`(기본 50MB)를 넘음"
 
 
 def error(description: str, example: Any = None, model: Any = ErrorResponse, **extra: Any) -> dict[str, Any]:

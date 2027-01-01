@@ -7,7 +7,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 # 설정은 import할 때 읽으므로 먼저 지정한다. ENV가 local이 아니면 .env를 읽지 않는다.
 SECRET = "test-secret-" + "x" * 32
@@ -20,27 +20,22 @@ os.environ.update(
     AUTH_ACCESS_CODES=f"{CODE}, test-code-0002",
     # 실수로라도 실제 키로 외부 API를 부르지 않도록 비운다.
     OPENAI_API_KEY="",
-    DEEPGRAM_API_KEY="",
-    ELEVENLABS_API_KEY="test",
-    ELEVENLABS_BASE_URL="http://127.0.0.1:9",
 )
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import jwt  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from starlette.testclient import WebSocketDenialResponse  # noqa: E402
+from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
 from core import auth  # noqa: E402
 from core.rate_limit import RateLimiter  # noqa: E402
 from main import app  # noqa: E402
 from routers import auth_router  # noqa: E402
-from services.voice_ownership import VoiceNotFoundError, voice_ownership  # noqa: E402
 
 VOICE_ID = "abcdefghij0123456789"
 WS_PATH = "/api/v1/speech/transcribe/ws"
 REFRESH = "/api/v1/auth/refresh"
-TTS = "/api/v1/ai/synthesize-response"
-TTS_BODY = {"callId": "c", "text": "안녕", "voiceId": VOICE_ID, "sourceType": "typed"}
 
 
 def bearer(token: str) -> dict[str, str]:
@@ -69,7 +64,6 @@ class AuthTest(unittest.TestCase):
     def setUp(self):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
-        voice_ownership._owners.clear()
         auth_router.register_ip_limiter._buckets.clear()
         auth_router.register_total_limiter._buckets.clear()
         app.middleware_stack = None  # 미들웨어를 새로 만들어 횟수 기록을 비운다
@@ -161,56 +155,28 @@ class AuthTest(unittest.TestCase):
         # URL에 넣은 토큰은 받지 않는다.
         self.assertEqual(self.client.post(f"{REFRESH}?token={good}&access_token={good}").status_code, 401)
 
-    def test_websocket_accepts_token(self):
-        async def accept(ws, **_):
-            await ws.accept()
-            await ws.send_text("ok")
-            await ws.close()
+    def assert_ws_not_provided(self, token: str):
+        with self.client.websocket_connect(WS_PATH, headers=bearer(token)) as ws:
+            with self.assertRaises(WebSocketDisconnect) as caught:
+                ws.receive_text()
+        self.assertEqual((caught.exception.code, caught.exception.reason), (1008, "not_provided"))
 
-        with patch("routers.stt_router.stream_transcribe_ws", accept):
-            with self.client.websocket_connect(WS_PATH, headers=bearer(signed())) as ws:
-                self.assertEqual(ws.receive_text(), "ok")
-
-    def test_voice_owner(self):
-        mine, other = bearer(signed(sub="mine")), bearer(signed(sub="other"))
-        tts = AsyncMock(return_value=(b"wav", dict.fromkeys(
-            ("duration_ms", "sample_rate", "processing_ms", "model_load_ms", "tts_ms"), 1)))
-        delete = AsyncMock(return_value={"status": "ok"})
-        fetch = AsyncMock(return_value="mine")
-        with (
-            patch("routers.ai_router.tts_service.synthesize_wav_with_metrics", tts),
-            patch("routers.voice_router.voice_service.delete_voice", delete),
-            patch.object(voice_ownership, "_fetch_owner", fetch),
+    def test_speech_is_not_provided(self):
+        token = signed()
+        self.assert_ws_not_provided(token)
+        for method, path in (
+            ("POST", "/api/v1/speech/transcribe"),
+            ("POST", "/api/v1/voice/clone"),
+            ("DELETE", f"/api/v1/voice/{VOICE_ID}"),
+            ("POST", "/api/v1/ai/synthesize-response"),
         ):
-            self.assertEqual(self.client.post(TTS, json=TTS_BODY, headers=other).status_code, 403)
-            self.assertEqual(self.client.delete(f"/api/v1/voice/{VOICE_ID}", headers=other).status_code, 403)
-            tts.assert_not_awaited()
-            delete.assert_not_awaited()
-
-            for _ in range(3):
-                self.assertEqual(self.client.post(TTS, json=TTS_BODY, headers=mine).status_code, 200)
-            self.assertEqual(fetch.await_count, 1)  # 첫 확인 뒤에는 조회하지 않는다
-            self.assertEqual(self.client.delete(f"/api/v1/voice/{VOICE_ID}", headers=mine).status_code, 200)
-
-            fetch.return_value = None  # 소유자 정보가 없는 음성
-            self.assertEqual(self.client.post(TTS, json=TTS_BODY, headers=mine).status_code, 403)
-            fetch.side_effect = VoiceNotFoundError
-            self.assertEqual(self.client.post(TTS, json=TTS_BODY, headers=mine).status_code, 404)
-
-        # 조회에 실패하면 허용하지 않는다. (ELEVENLABS_BASE_URL이 닫힌 포트)
-        self.assertEqual(self.client.post(TTS, json=TTS_BODY, headers=mine).status_code, 502)
-
-    def test_clone_records_owner(self):
-        with patch("routers.voice_router._service.create_voice_clone", return_value=VOICE_ID) as create:
-            res = self.client.post(
-                "/api/v1/voice/clone",
-                data={"modelName": "m"},
-                files={"modelFile": ("a.wav", b"x", "audio/wav")},
-                headers=bearer(signed(sub="mine")),
-            )
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(create.call_args.kwargs["description"], "tmate-owner:mine")
-        self.assertEqual(voice_ownership._owners, {VOICE_ID: "mine"})
+            # 본문의 형식을 확인하지 않으므로 어떤 본문을 보내도 같은 응답이다.
+            for body in ({"json": {}}, {"files": {"modelFile": ("a.m4a", b"x" * 2_000_000, "audio/x-m4a")}}):
+                with self.subTest(method=method, path=path, body=list(body)):
+                    res = self.client.request(method, path, headers=bearer(token), **body)
+                    self.assertEqual(res.status_code, 410)
+                    self.assertEqual(set(res.json()), {"detail", "code"})
+                    self.assertEqual(res.json()["code"], "not_provided")
 
     def test_register_limit(self):
         def attempt(ip: str):
@@ -242,15 +208,9 @@ class AuthTest(unittest.TestCase):
         self.assertEqual(res.headers["retry-after"], "1")
         self.assertEqual(self.client.get(path, headers=other).status_code, 404)
 
-        async def accept(ws, **_):
-            await ws.accept()
-            await ws.close()
-
-        with patch("routers.stt_router.stream_transcribe_ws", accept):
-            for _ in range(30):
-                with self.client.websocket_connect(WS_PATH, headers=token):
-                    pass
-            self.assertIn("retry-after", self.assert_ws_denied(429, headers=token).headers)
+        for _ in range(30):
+            self.assert_ws_not_provided(signed(sub="a"))
+        self.assertIn("retry-after", self.assert_ws_denied(429, headers=token).headers)
 
     def test_rate_limiter_refill_and_bound(self):
         with patch("core.rate_limit.time.monotonic") as clock:

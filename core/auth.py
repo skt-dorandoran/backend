@@ -19,7 +19,6 @@ MIN_SECRET_BYTES = 32
 MIN_ACCESS_CODE_LENGTH = 12
 
 REGISTER_PATH = "/api/v1/auth/register"
-CLONE_PATH = "/api/v1/voice/clone"
 
 # 인증 없이 열어 둘 경로. 여기에 없는 경로는 새로 추가한 라우트까지 모두 토큰이 필요하다.
 PUBLIC_PATHS = frozenset({
@@ -109,8 +108,6 @@ class AuthMiddleware:
         # 앱은 사용자가 버튼을 누를 때만 API를 부르고, 통화를 시작할 때 WebSocket을 2개 연다.
         self.request_limiter = RateLimiter(120, 60)
         self.websocket_limiter = RateLimiter(30, 60)
-        # 음성 클론은 비용이 크고 만들 수 있는 개수가 정해져 있어 따로 제한한다.
-        self.clone_limiter = RateLimiter(20, 60 * 60)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket") or not settings.AUTH_ENABLED or scope["path"] in PUBLIC_PATHS:
@@ -127,12 +124,7 @@ class AuthMiddleware:
             await response(scope, receive, send)
             return
 
-        if scope["type"] == "websocket":
-            limiter = self.websocket_limiter
-        elif scope["path"] == CLONE_PATH:
-            limiter = self.clone_limiter
-        else:
-            limiter = self.request_limiter
+        limiter = self.websocket_limiter if scope["type"] == "websocket" else self.request_limiter
         retry_after = limiter.hit(device_id)
         if retry_after:
             response = JSONResponse(
