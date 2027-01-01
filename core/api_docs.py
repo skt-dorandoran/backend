@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from schemas.error_schema import ErrorResponse
+from schemas.error_schema import AIErrorResponse, ErrorResponse
 
 WEBSOCKET_DOC_URL = "https://github.com/skt-dorandoran/backend/blob/develop/docs/websocket.md"
 
@@ -18,7 +18,7 @@ DESCRIPTION = """
 
 ### 오류
 
-오류 본문은 `{"detail": "설명"}`입니다. 요청 형식이 틀린 422는 `detail`이 목록이고, 음성 모델 삭제를 ElevenLabs가 거부한 502는 객체입니다.
+오류 본문은 `{"detail": "설명"}`입니다. 요청 형식이 틀린 422는 `detail`이 목록이고, 외부 AI를 쓸 수 없는 503에는 `code`가 더 있으며, 음성 모델 삭제를 ElevenLabs가 거부한 502는 객체입니다.
 """
 
 TAGS = [
@@ -59,6 +59,13 @@ def error(description: str, example: Any = None, model: Any = ErrorResponse, **e
 
 def rate_limited(limit: str) -> dict[str, Any]:
     return error(f"호출 횟수 초과 ({limit})", "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요", headers=_RETRY_AFTER)
+
+
+def ai_unavailable() -> dict[str, Any]:
+    result = error("외부 AI 서비스를 쓸 수 없음. 이유는 `code`로 구분", model=AIErrorResponse, headers=_RETRY_AFTER)
+    example = {"detail": "AI 사용량을 모두 썼습니다", "code": "ai_quota_exceeded"}
+    result["content"] = {"application/json": {"example": example}}
+    return result
 
 
 def auth_errors(limit: str = "기기마다 1분에 120회") -> dict[int | str, dict[str, Any]]:

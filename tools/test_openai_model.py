@@ -1,7 +1,7 @@
 """
 OpenAI 모델 시험: 서버와 같은 코드로 세 기능을 소수만 실제 호출한다. (요금 발생)
 
-사용법: python tools/test_openai_model.py [--model gpt-6-luna] [--count 2]
+사용법: python tools/test_openai_model.py [--model 모델] [--count 2]
 키는 환경변수나 .env의 OPENAI_API_KEY에서만 읽고 출력하지 않는다.
 """
 
@@ -41,7 +41,7 @@ CORRECT = CorrectSpeechRequest(
 def record_usage(service: AIService) -> dict:
     """서비스가 보내는 요청은 그대로 두고 토큰 사용량만 따로 모은다."""
     last: dict = {}
-    completions = service._client.chat.completions
+    completions = service._providers[0].client.chat.completions
     create = completions.create
 
     async def wrapped(**kwargs):
@@ -53,13 +53,16 @@ def record_usage(service: AIService) -> dict:
 
         stream = await create(**kwargs, stream_options={"include_usage": True})
 
-        async def chunks():
-            async for chunk in stream:
-                if chunk.usage:
-                    last["usage"] = chunk.usage
-                yield chunk
+        class Recorded:
+            close = stream.close
 
-        return chunks()
+            async def __aiter__(self):
+                async for chunk in stream:
+                    if chunk.usage:
+                        last["usage"] = chunk.usage
+                    yield chunk
+
+        return Recorded()
 
     completions.create = wrapped
     return last
@@ -96,7 +99,7 @@ async def correct(service: AIService) -> tuple[str, float | None]:
 
 async def main() -> int:
     parser = argparse.ArgumentParser(description="OpenAI 모델 시험 (요금 발생)")
-    parser.add_argument("--model", default="gpt-6-luna")
+    parser.add_argument("--model", default=settings.OPENAI_MODEL)
     parser.add_argument("--count", type=int, default=2, choices=range(1, 6), help="기능별 호출 횟수")
     args = parser.parse_args()
 
@@ -106,6 +109,7 @@ async def main() -> int:
         print("OPENAI_API_KEY가 없습니다. 환경변수나 .env에 넣어 주세요.")
         return 1
 
+    settings.OPENAI_FALLBACK_API_KEY = ""  # 시험하려는 서비스만 부른다.
     service = AIService()
     last = record_usage(service)
     failed = 0

@@ -1,12 +1,11 @@
 import json
+import logging
 import time
 from datetime import datetime
 from functools import cached_property
 from zoneinfo import ZoneInfo
 from collections.abc import AsyncIterator
 from typing import Any
-
-from openai import AsyncOpenAI
 
 from core.settings import settings
 from schemas.ai_schema import (
@@ -17,6 +16,9 @@ from schemas.ai_schema import (
     CorrectSpeechRequest,
     CorrectSpeechResponse,
 )
+from services.ai_provider import UNAVAILABLE, AIError, AIProvider
+
+logger = logging.getLogger(__name__)
 
 
 SYSTEM_PROMPT = """
@@ -150,14 +152,14 @@ CORRECTION_FORMAT = _json_schema("corrected_speech", {
 })
 
 
-def _model_options(*, temperature: float) -> dict[str, Any]:
+def _model_options(model: str, *, temperature: float) -> dict[str, Any]:
     """모델 계열에 맞는 파라미터만 고른다.
 
     - gpt-4 계열: 추론 모델이 아니므로 reasoning_effort를 보내지 않고 temperature를 쓴다.
     - 그 외(추론 모델): 통화 중 응답이 늦어지지 않도록 추론을 끈다. temperature는 추론 모델에서
       거부될 수 있어 보내지 않는다. "none"을 지원하지 않는 모델로는 바꿀 수 없다.
     """
-    if settings.OPENAI_MODEL.startswith("gpt-4"):
+    if model.startswith("gpt-4"):
         return {"temperature": temperature}
     return {"reasoning_effort": "none"}
 
@@ -177,9 +179,34 @@ def _build_conversation_context(history: list[ConversationMessage]) -> str:
 
 class AIService:
     @cached_property
-    def _client(self) -> AsyncOpenAI:
-        # 키가 비어 있으면 생성자에서 예외가 나므로, 서버 기동을 막지 않도록 처음 쓸 때 만든다.
-        return AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+    def _providers(self) -> list[AIProvider]:
+        """쓸 순서대로. 키가 없는 서비스는 넣지 않는다. 예비 서비스는 키와 모델이 모두 있을 때만 쓴다."""
+        has_fallback = bool(settings.OPENAI_FALLBACK_API_KEY and settings.OPENAI_FALLBACK_MODEL)
+        # 예비 서비스로 넘어갈 시간을 남기려고 각각 한 번만 시도한다.
+        options = {"attempts": 1} if has_fallback else {}
+        providers = []
+        if settings.OPENAI_API_KEY:
+            providers.append(AIProvider("기본", api_key=settings.OPENAI_API_KEY,
+                                        base_url=settings.OPENAI_BASE_URL, model=settings.OPENAI_MODEL, **options))
+        if has_fallback:
+            providers.append(AIProvider("예비", api_key=settings.OPENAI_FALLBACK_API_KEY,
+                                        base_url=settings.OPENAI_FALLBACK_BASE_URL,
+                                        model=settings.OPENAI_FALLBACK_MODEL, **options))
+        if not providers:
+            logger.error("OPENAI_API_KEY가 없어 답변 추천과 발화 교정을 쓸 수 없습니다.")
+        return providers
+
+    async def _request(self, method: str, *, temperature: float, **kwargs: Any) -> Any:
+        """앞의 서비스가 실패하면 다음 서비스를 쓴다. 모두 실패하면 첫 오류를 알린다."""
+        failure: AIError | None = None
+        for provider in self._providers:
+            try:
+                return await getattr(provider, method)(
+                    **kwargs, **_model_options(provider.model, temperature=temperature)
+                )
+            except AIError as e:
+                failure = failure or e
+        raise failure or AIError(UNAVAILABLE)
 
     async def generate_response(self, request: GenerateResponseRequest) -> GenerateResponseResponse:
         start_time = time.time()
@@ -191,18 +218,18 @@ class AIService:
             user_speech=request.userSpeech,
         )
 
-        completion = await self._client.chat.completions.create(
-            model=settings.OPENAI_MODEL,
+        content = await self._request(
+            "complete",
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
             response_format=RESPONSES_FORMAT,
-            **_model_options(temperature=0.8),
+            temperature=0.8,
             max_completion_tokens=500,
         )
 
-        raw = json.loads(completion.choices[0].message.content)
+        raw = json.loads(content)
 
         responses = [
             ResponseItem(
@@ -233,16 +260,15 @@ class AIService:
             user_speech=request.userSpeech,
         )
 
-        stream = await self._client.chat.completions.create(
-            model=settings.OPENAI_MODEL,
+        stream = await self._request(
+            "stream",
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
             response_format=RESPONSES_FORMAT,
-            **_model_options(temperature=0.8),
+            temperature=0.8,
             max_completion_tokens=500,
-            stream=True,
         )
 
         # Keep output schema identical to static response while streaming
@@ -290,10 +316,7 @@ class AIService:
                     array_done = True
             return out
 
-        async for chunk in stream:
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta.content
+        async for delta in stream:
             if delta:
                 chunks.append(delta)
                 out_chars: list[str] = []
@@ -361,18 +384,18 @@ class AIService:
             raw_text=request.rawText,
         )
 
-        completion = await self._client.chat.completions.create(
-            model=settings.OPENAI_MODEL,
+        content = await self._request(
+            "complete",
             messages=[
                 {"role": "system", "content": CORRECT_SPEECH_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
             response_format=CORRECTION_FORMAT,
-            **_model_options(temperature=0.3),
+            temperature=0.3,
             max_completion_tokens=300,
         )
 
-        raw = json.loads(completion.choices[0].message.content)
+        raw = json.loads(content)
 
         corrected_text = raw.get("correctedText", request.rawText)
         confidence = max(0.0, min(1.0, float(raw.get("confidence", 0.0))))
