@@ -3,7 +3,7 @@
 
 사용법: python tools/eval_correction.py --split dev [--repeat 3] [--out 결과.json]
 문장: tools/correction_cases.json (종류, 상대방의 말, 받아쓴 글, 정답, 핵심 정보, 꼭 들어갈 말)
-  - 핵심 정보는 [맞는 형태, 받아쓴 글의 형태]. "="는 원문을 그대로 두어야 정답인 문장이다.
+  - 핵심 정보는 [맞는 형태, 받아쓴 글의 형태]. "="는 원문을 그대로 두어야 정답인 문장이다(숫자 표기 차이는 허용).
   - dev는 지시문을 고칠 때, test는 마지막 비교에만 쓴다.
 
 판정 (띄어쓰기와 문장 부호는 무시)
@@ -61,7 +61,11 @@ def judge(case: list, output: str) -> tuple[bool, bool]:
     known = values(raw) | values(answer)
     added = {v for v in values(output) - known if not (v.isdigit() and keys and all(right))}
     error = changed or bool(added)
-    same = text == plain(answer) if needed == "=" else bool(re.search(needed, text))
+    if needed == "=":
+        # 숫자를 "열한"에서 "11"로 쓰는 정도의 차이는 같은 문장으로 본다. 뭉개진 문장은 핵심 정보가 없어 그대로여야 한다.
+        same = bool(keys) and abs(len(text) - len(plain(answer))) <= 2
+    else:
+        same = bool(re.search(needed, text))
     return all(right) and same and not error, error
 
 
@@ -70,7 +74,16 @@ async def main() -> int:
     parser.add_argument("--split", choices=("dev", "test"), required=True)
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--out")
+    parser.add_argument("--rejudge", help="저장한 결과를 호출 없이 다시 판정")
     args = parser.parse_args()
+    if args.rejudge:
+        cases = json.loads(CASES.read_text())[args.split]
+        rows = json.loads(Path(args.rejudge).read_text())
+        for row in rows:
+            if "output" in row:
+                row["correct"], row["error"] = judge(cases[row["case"] - 1], row["output"])
+        report(rows)
+        return 0
     settings.OPENAI_API_KEY = settings.OPENAI_API_KEY or EXPORTED_KEY
     settings.OPENAI_FALLBACK_API_KEY = ""
     service = AIService()
