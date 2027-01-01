@@ -316,6 +316,90 @@ test("받은 기기가 끊긴 동안 다른 기기가 통화를 가로채거나 
   assert.equal(app.stats().calls, 1);
 });
 
+test("수락이 사라진 뒤 새 연결로 다시 수락하면 보관한 offer를 받는다", async () => {
+  await start();
+  const { callee, caller } = await dial();
+  caller.json({ type: "offer", callId: "call-1", offer: { sdp: "o" } });
+  caller.json({ type: "ice", callId: "call-1", candidate: { candidate: "c1" } });
+  await caller.silent();
+  // 수락은 서버에 닿지 않았고, 대기 연결이 끊겨 새로 맺었다.
+  await drop(callee);
+  const back = await listen("B");
+  back.json({ type: "accept", callId: "call-1" });
+  rejoin(back, "callee");
+  await caller.next("callee_joined");
+  assert.equal((await back.next("offer")).offer.sdp, "o");
+  assert.equal((await back.next("ice")).candidate.candidate, "c1");
+  await back.next("joined");
+  await back.silent();
+  back.json({ type: "answer", callId: "call-1", answer: { sdp: "a" } });
+  assert.equal((await caller.next("answer")).answer.sdp, "a");
+});
+
+test("같은 연결에서 거듭 수락해도 한 번만 처리한다", async () => {
+  await start();
+  const { callee, caller } = await dial();
+  caller.json({ type: "offer", callId: "call-1", offer: { sdp: "o" } });
+  await caller.silent();
+  for (let i = 0; i < 3; i++) callee.json({ type: "accept", callId: "call-1" });
+  await callee.next("offer");
+  await callee.silent();
+  await caller.next("callee_joined");
+  await caller.silent();
+});
+
+test("응답 없는 옛 연결이 남아 있어도 같은 기기의 새 연결이 통화를 이어받는다", async () => {
+  await start({ rejoinMs: 50 });
+  const { callee, caller } = await dial();
+  caller.json({ type: "offer", callId: "call-1", offer: { sdp: "o" } });
+  callee.json({ type: "accept", callId: "call-1" });
+  await caller.next("callee_joined");
+  await callee.next("offer"); // 실제로는 기기에 닿지 않은 offer
+  caller.json({ type: "ice", callId: "call-1", candidate: { candidate: "c1" } });
+  await callee.next("ice");
+
+  const back = await listen("B");
+  back.json({ type: "accept", callId: "call-1" });
+  assert.equal((await back.next("offer")).offer.sdp, "o");
+  assert.equal((await back.next("ice")).candidate.candidate, "c1");
+  // 옛 연결이 나중에 끊겨도 통화는 이어진다.
+  await drop(callee);
+  await setTimeout(100);
+  await caller.silent();
+  back.json({ type: "answer", callId: "call-1", answer: { sdp: "a" } });
+  assert.equal((await caller.next("answer")).answer.sdp, "a");
+
+  // 답한 offer는 다시 보내지 않는다.
+  const again = await listen("B");
+  again.json({ type: "accept", callId: "call-1" });
+  await again.silent();
+});
+
+test("이미 끝난 통화를 수락하면 끝났다고 알린다", async () => {
+  await start();
+  const { callee, caller } = await dial();
+  caller.json({ type: "hangup", callId: "call-1" });
+  await callee.next("hangup");
+  callee.json({ type: "accept", callId: "call-1" });
+  assert.deepEqual(await callee.next("hangup"), { type: "hangup", roomId: ROOM, callId: "call-1" });
+  // 대기 중이 아닌 연결과 형식이 틀린 메시지에는 답하지 않는다.
+  const other = await connect("C");
+  other.json({ type: "accept", callId: "call-1" });
+  callee.json({ type: "accept", callId: { a: 1 } });
+  await other.silent();
+  await callee.silent();
+});
+
+test("오래 울려도 서버가 통화를 끝내지 않는다", async () => {
+  await start({ rejoinMs: 30, heartbeatMs: 50 });
+  const { callee, caller } = await dial();
+  await setTimeout(400);
+  await callee.silent();
+  await caller.silent();
+  callee.json({ type: "accept", callId: "call-1" });
+  await caller.next("callee_joined");
+});
+
 test("큰 메시지, 바이너리, 잦은 메시지는 연결을 닫는다", async () => {
   await start({ messageBurst: 5, messagesPerSecond: 0 });
   const closeCode = async (ws) => (await once(ws, "close"))[0];
